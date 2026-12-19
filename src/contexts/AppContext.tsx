@@ -365,7 +365,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return new Promise((resolve) => {
       if (!('geolocation' in navigator)) {
         setLocationStatus('unavailable');
-        showToast('Location services are unavailable in this browser. Enter your address manually.', 'info');
+        showToast('Geolocation is not supported in this browser. Please select or enter your location on the map.', 'error');
         resolve(null);
         return;
       }
@@ -377,12 +377,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setLocationStatus('granted');
           resolve(coords);
         },
-        () => {
-          setLocationStatus('denied');
-          showToast('Location permission denied. You can still search or enter an address manually.', 'info');
+        (error) => {
+          if (error.code === error.PERMISSION_DENIED) {
+            setLocationStatus('denied');
+            showToast('Location permission denied. Enable it in browser settings or click the map to choose manually.', 'error');
+          } else if (error.code === error.TIMEOUT) {
+            setLocationStatus('unavailable');
+            showToast('Location request timed out. Please retry or select your location on the map.', 'error');
+          } else {
+            setLocationStatus('unavailable');
+            showToast('GPS is disabled or location is unavailable. Select your location directly on the map.', 'error');
+          }
           resolve(null);
         },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
       );
     });
   }, [showToast]);

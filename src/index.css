@@ -62,3 +62,24 @@
 .dark ::-webkit-scrollbar-thumb {
   background: rgba(134, 239, 172, 0.2);
 }
+
+/* Leaflet map layering & popup styling */
+.leaflet-container {
+  font-family: var(--font-sans);
+  z-index: 1;
+}
+.leaflet-popup-content-wrapper {
+  border-radius: 14px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.14);
+}
+.leaflet-popup-content {
+  margin: 10px 12px;
+}
+.dark .leaflet-tile-pane {
+  filter: brightness(0.92) contrast(1.04);
+}
+.foodloop-pin {
+  background: transparent;
+  border: none;
+}
+

@@ -17,6 +17,7 @@ import {
   type FoodCategory,
 } from '../types';
 import { PlacesAddressInput } from '../components/PlacesAddressInput';
+import { LocationPickerMap } from '../components/LocationPickerMap';
 import { SmartImage } from '../components/SmartImage';
 
 const PRESET_IMAGES = [
@@ -97,23 +98,15 @@ export function DonatePage() {
         setCoords(c);
         try {
           const res = await fetch(`/api/geocode?latlng=${c.lat},${c.lng}`);
-          const data = await res.json();
-          const first = data?.results?.[0];
-          if (first?.formatted_address) {
-            setExactAddress(first.formatted_address);
-            const comps = first.address_components ?? [];
-            const area =
-              comps.find((x: { types: string[]; long_name: string }) =>
-                x.types.includes('sublocality') || x.types.includes('neighborhood')
-              )?.long_name ||
-              comps.find((x: { types: string[]; long_name: string }) => x.types.includes('locality'))?.long_name ||
-              '';
-            if (area) setNeighborhood(area);
+          if (res.ok) {
+            const data = (await res.json()) as { displayName?: string; neighborhood?: string };
+            if (data.displayName) setExactAddress(data.displayName);
+            if (data.neighborhood) setNeighborhood(data.neighborhood);
           }
         } catch {
           // Keep coords even if reverse geocoding proxy is unavailable
         }
-        showToast('Current location detected.', 'success');
+        showToast('Current location detected. Confirm your pin on the map below.', 'success');
       }
     } finally {
       setLocating(false);
@@ -123,10 +116,16 @@ export function DonatePage() {
   const resolveManualAddress = async (addr: string): Promise<{ lat: number; lng: number } | null> => {
     try {
       const res = await fetch(`/api/geocode?address=${encodeURIComponent(addr)}`);
-      const data = await res.json();
-      const loc = data?.results?.[0]?.geometry?.location;
-      if (loc && typeof loc.lat === 'number' && typeof loc.lng === 'number') {
-        return { lat: loc.lat, lng: loc.lng };
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        results?: Array<{ lat?: number; lng?: number; neighborhood?: string }>;
+      };
+      const first = data?.results?.[0];
+      if (first && typeof first.lat === 'number' && typeof first.lng === 'number') {
+        if (first.neighborhood && !neighborhood.trim()) {
+          setNeighborhood(first.neighborhood);
+        }
+        return { lat: first.lat, lng: first.lng };
       }
     } catch {
       // fall through
@@ -158,7 +157,7 @@ export function DonatePage() {
       }
       if (!resolvedCoords) {
         setErrorMsg(
-          'Please pick an address suggestion from the dropdown or click "Detect My Location" so FoodLoop can place an accurate neighborhood pin.'
+          'Please pick an address suggestion or click "Confirm Location" on the map below so FoodLoop can place an accurate neighborhood pin.'
         );
         setPublishing(false);
         return;
@@ -519,7 +518,7 @@ export function DonatePage() {
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-medium text-stone-700 dark:text-stone-300">
                 Pickup Address *
@@ -543,6 +542,16 @@ export function DonatePage() {
                 setExactAddress(res.address);
                 setNeighborhood(res.neighborhood);
                 setCoords({ lat: res.lat, lng: res.lng });
+              }}
+            />
+            <LocationPickerMap
+              initialCoords={coords}
+              confirmedLabel={exactAddress}
+              onConfirm={(loc) => {
+                setCoords({ lat: loc.lat, lng: loc.lng });
+                setExactAddress(loc.address);
+                setNeighborhood(loc.neighborhood);
+                showToast('Pickup location confirmed.', 'success');
               }}
             />
             {coords && (

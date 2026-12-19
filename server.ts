@@ -197,37 +197,198 @@ app.post('/api/gemini/match', async (req, res) => {
   }
 });
 
-// Server-side Geocoding proxy (avoids browser CORS traps)
+// OpenStreetMap Nominatim Geocoding & Search proxy (no API key required)
 app.get('/api/geocode', async (req, res) => {
   try {
-    const address = typeof req.query.address === 'string' ? req.query.address.trim() : '';
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const address = typeof req.query.address === 'string' ? req.query.address.trim() : query;
     const latlng = typeof req.query.latlng === 'string' ? req.query.latlng.trim() : '';
-    const apiKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY;
+    const mode = typeof req.query.mode === 'string' ? req.query.mode : '';
 
-    if (!apiKey) {
-      res.status(503).json({ error: 'Google Maps API key is not configured.' });
+    const headers = {
+      'User-Agent': 'FoodLoop/1.0 (community food rescue platform)',
+      Accept: 'application/json',
+    };
+
+    if (latlng) {
+      const [latStr, lngStr] = latlng.split(',').map((s) => s.trim());
+      const lat = Number(latStr);
+      const lng = Number(lngStr);
+      if (Number.isNaN(lat) || Number.isNaN(lng)) {
+        res.status(400).json({ error: 'Invalid latlng coordinates.' });
+        return;
+      }
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&addressdetails=1`;
+      const response = await fetch(url, { headers });
+      if (!response.ok) {
+        res.status(response.status).json({ error: 'Reverse geocoding failed.' });
+        return;
+      }
+      const data = await response.json();
+      const addrObj = data.address ?? {};
+      const neighborhood =
+        addrObj.suburb ||
+        addrObj.neighbourhood ||
+        addrObj.quarter ||
+        addrObj.city_district ||
+        addrObj.town ||
+        addrObj.city ||
+        addrObj.county ||
+        'Local area';
+
+      res.json({
+        displayName: data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        neighborhood,
+        lat,
+        lng,
+      });
       return;
     }
 
-    if (!address && !latlng) {
-      res.status(400).json({ error: 'Provide either address or latlng parameter.' });
+    if (!address) {
+      res.status(400).json({ error: 'Provide either q, address, or latlng parameter.' });
       return;
     }
 
-    const params = new URLSearchParams({ key: apiKey });
-    if (address) params.set('address', address);
-    if (latlng) params.set('latlng', latlng);
-
-    const response = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?${params.toString()}`);
-    if (response.status === 429) {
-      res.status(429).json({ error: 'RESOURCE_EXHAUSTED' });
+    const limit = mode === 'search' ? 6 : 1;
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(address)}&addressdetails=1&limit=${limit}`;
+    const response = await fetch(url, { headers });
+    if (!response.ok) {
+      res.status(response.status).json({ error: 'Address search failed.' });
       return;
     }
-    const data = await response.json();
-    res.json(data);
+    const items = (await response.json()) as Array<{
+      place_id: number;
+      display_name: string;
+      lat: string;
+      lon: string;
+      address?: Record<string, string>;
+    }>;
+
+    const results = items.map((item) => {
+      const a = item.address ?? {};
+      const neighborhood =
+        a.suburb ||
+        a.neighbourhood ||
+        a.quarter ||
+        a.city_district ||
+        a.town ||
+        a.city ||
+        a.county ||
+        item.display_name.split(',').slice(0, 2).join(',').trim();
+      return {
+        placeId: String(item.place_id),
+        displayName: item.display_name,
+        neighborhood,
+        lat: Number(item.lat),
+        lng: Number(item.lon),
+      };
+    });
+
+    res.json({ results });
   } catch (err: unknown) {
-    console.error('Geocode proxy error:', err);
-    res.status(500).json({ error: 'Failed to resolve location.' });
+    console.error('OSM geocode proxy error:', err);
+    res.status(500).json({ error: 'Failed to resolve location via OpenStreetMap.' });
+  }
+});
+
+// Free OSRM routing proxy for OpenStreetMap driving routes
+app.get('/api/route', async (req, res) => {
+  try {
+    const origin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
+    const destination = typeof req.query.destination === 'string' ? req.query.destination.trim() : '';
+    const [oLat, oLng] = origin.split(',').map(Number);
+    const [dLat, dLng] = destination.split(',').map(Number);
+
+    if ([oLat, oLng, dLat, dLng].some((n) => Number.isNaN(n))) {
+      res.status(400).json({ error: 'Provide valid origin and destination coordinates.' });
+      return;
+    }
+
+    const url = `https://router.project-osrm.org/route/v1/driving/${oLng},${oLat};${dLng},${dLat}?overview=full&geometries=geojson`;
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'FoodLoop/1.0 (community food rescue platform)' },
+    });
+    if (!response.ok) {
+      res.status(response.status).json({ error: 'Unable to calculate route right now.' });
+      return;
+    }
+    const data = (await response.json()) as {
+      routes?: Array<{
+        distance: number;
+        duration: number;
+        geometry?: { coordinates?: Array<[number, number]> };
+      }>;
+    };
+    const route = data.routes?.[0];
+    if (!route) {
+      res.status(404).json({ error: 'No route found between these coordinates.' });
+      return;
+    }
+    const coordinates = (route.geometry?.coordinates ?? []).map(([lng, lat]) => [lat, lng] as [number, number]);
+    res.json({
+      distanceMeters: route.distance,
+      durationSeconds: route.duration,
+      coordinates,
+    });
+  } catch (err: unknown) {
+    console.error('OSRM route proxy error:', err);
+    res.status(500).json({ error: 'Routing service unavailable.' });
+  }
+});
+
+// Free OpenStreetMap Overpass proxy for nearby restaurants/bakeries/supermarkets
+app.get('/api/nearby-food', async (req, res) => {
+  try {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (Number.isNaN(lat) || Number.isNaN(lng)) {
+      res.status(400).json({ error: 'Valid lat and lng are required.' });
+      return;
+    }
+
+    const radius = 2500;
+    const overpassQuery = `[out:json][timeout:10];(node["amenity"~"restaurant|cafe"](around:${radius},${lat},${lng});node["shop"~"bakery|supermarket"](around:${radius},${lat},${lng}););out 15;`;
+    const response = await fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': 'FoodLoop/1.0 (community food rescue platform)',
+      },
+      body: `data=${encodeURIComponent(overpassQuery)}`,
+    });
+
+    if (!response.ok) {
+      res.status(response.status).json({ error: 'Nearby places service temporarily unavailable.' });
+      return;
+    }
+    const data = (await response.json()) as {
+      elements?: Array<{
+        id: number;
+        lat: number;
+        lon: number;
+        tags?: Record<string, string>;
+      }>;
+    };
+
+    const places = (data.elements ?? [])
+      .filter((el) => el.tags?.name && typeof el.lat === 'number' && typeof el.lon === 'number')
+      .slice(0, 15)
+      .map((el) => ({
+        id: String(el.id),
+        name: el.tags?.name || 'Food Business',
+        kind: el.tags?.amenity || el.tags?.shop || 'food',
+        lat: el.lat,
+        lng: el.lon,
+        address: [el.tags?.['addr:housenumber'], el.tags?.['addr:street'], el.tags?.['addr:city']]
+          .filter(Boolean)
+          .join(' '),
+      }));
+
+    res.json({ places });
+  } catch (err: unknown) {
+    console.error('Overpass proxy error:', err);
+    res.status(500).json({ error: 'Failed to load nearby food places.' });
   }
 });
 

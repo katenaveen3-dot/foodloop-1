@@ -1,10 +1,16 @@
-import { useCallback, useState } from 'react';
-import { useMapsLibrary } from '@vis.gl/react-google-maps';
-import { MapPin, Search } from 'lucide-react';
-import { useAutocompleteSuggestions } from '../hooks/useAutocompleteSuggestions';
+import { useEffect, useRef, useState } from 'react';
+import { Loader2, MapPin, Search } from 'lucide-react';
 
 interface SelectedAddress {
   address: string;
+  neighborhood: string;
+  lat: number;
+  lng: number;
+}
+
+interface SearchResultItem {
+  placeId: string;
+  displayName: string;
   neighborhood: string;
   lat: number;
   lng: number;
@@ -17,69 +23,58 @@ interface PlacesAddressInputProps {
   placeholder?: string;
 }
 
-export function PlacesAddressInput(props: PlacesAddressInputProps) {
-  const hasKey = Boolean(import.meta.env.VITE_GOOGLE_MAPS_API_KEY);
-  if (!hasKey) {
-    return (
-      <div className="relative">
-        <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="text"
-          value={props.value}
-          onChange={(e) => props.onChange(e.target.value)}
-          placeholder={props.placeholder || 'Enter full pickup address'}
-          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#0D130F] text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[#166534]/40"
-        />
-      </div>
-    );
-  }
-  return <PlacesAddressInputInner {...props} />;
-}
-
-function PlacesAddressInputInner({
+/**
+ * Address search input powered by OpenStreetMap Nominatim via /api/geocode.
+ * Requires zero API keys.
+ */
+export function PlacesAddressInput({
   value,
   onChange,
   onSelect,
   placeholder = 'Search street address or enter manually',
 }: PlacesAddressInputProps) {
-  const placesLib = useMapsLibrary('places');
   const [open, setOpen] = useState(false);
-  const { suggestions, isLoading, error, retry, resetSession } = useAutocompleteSuggestions(open ? value : '');
+  const [loading, setLoading] = useState(false);
+  const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const lastQueryRef = useRef('');
 
-  const handlePick = useCallback(
-    async (suggestion: google.maps.places.AutocompleteSuggestion) => {
-      if (!placesLib || !suggestion.placePrediction) return;
-      const place = suggestion.placePrediction.toPlace();
+  useEffect(() => {
+    const q = value.trim();
+    if (!open || q.length < 3) {
+      setResults([]);
+      setLoading(false);
+      return;
+    }
+    if (lastQueryRef.current === q) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      lastQueryRef.current = q;
+      setLoading(true);
+      setError(null);
       try {
-        await place.fetchFields({
-          fields: ['formattedAddress', 'location', 'displayName', 'addressComponents'],
+        const res = await fetch(`/api/geocode?mode=search&q=${encodeURIComponent(q)}`, {
+          signal: controller.signal,
         });
-        const lat = place.location?.lat();
-        const lng = place.location?.lng();
-        const address = place.formattedAddress || suggestion.placePrediction.text.text;
-        const components = place.addressComponents ?? [];
-        const locality =
-          components.find((c) => c.types.includes('sublocality') || c.types.includes('neighborhood'))?.longText ||
-          components.find((c) => c.types.includes('locality'))?.longText ||
-          address.split(',').slice(-2).join(',').trim();
-
-        onChange(address);
-        setOpen(false);
-        resetSession();
-
-        if (lat !== undefined && lng !== undefined) {
-          onSelect({ address, neighborhood: locality, lat, lng });
+        if (!res.ok) throw new Error('Search unavailable');
+        const data = (await res.json()) as { results?: SearchResultItem[] };
+        setResults(data.results ?? []);
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setError('Address suggestions unavailable. You can still pick a pin on the map.');
+          setResults([]);
         }
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-        }
-        console.error('Place detail fetch failed:', err);
+      } finally {
+        setLoading(false);
       }
-    },
-    [placesLib, onChange, onSelect, resetSession]
-  );
+    }, 400);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [value, open]);
 
   return (
     <div className="relative">
@@ -95,43 +90,43 @@ function PlacesAddressInputInner({
           onFocus={() => setOpen(true)}
           onBlur={() => window.setTimeout(() => setOpen(false), 180)}
           placeholder={placeholder}
-          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#0D130F] text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[#166534]/40"
+          className="w-full pl-10 pr-9 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#0D130F] text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[#166534]/40"
         />
+        {loading && (
+          <Loader2 className="w-4 h-4 text-stone-400 animate-spin absolute right-3.5 top-1/2 -translate-y-1/2" />
+        )}
       </div>
 
       {error && open && (
-        <div className="mt-1.5 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
-          <span>Address suggestions unavailable. You can enter manually.</span>
-          <button type="button" onClick={retry} className="underline font-medium cursor-pointer shrink-0">
-            Retry
-          </button>
-        </div>
+        <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-400">{error}</p>
       )}
 
-      {open && (isLoading || suggestions.length > 0) && (
+      {open && results.length > 0 && (
         <ul className="absolute z-30 left-0 right-0 mt-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#141D17] shadow-lg overflow-hidden max-h-60 overflow-y-auto">
-          {isLoading && suggestions.length === 0 && (
-            <li className="px-3.5 py-2.5 text-xs text-stone-500">Searching addresses…</li>
-          )}
-          {suggestions.map((suggestion) => {
-            const pred = suggestion.placePrediction;
-            if (!pred) return null;
-            return (
-              <li key={pred.placeId || pred.text.text}>
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    void handlePick(suggestion);
-                  }}
-                  className="w-full text-left px-3.5 py-2.5 flex items-start gap-2.5 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-sm text-stone-800 dark:text-stone-100 transition-colors cursor-pointer"
-                >
-                  <MapPin className="w-4 h-4 text-[#166534] dark:text-emerald-400 shrink-0 mt-0.5" />
-                  <span className="leading-snug">{pred.text.text}</span>
-                </button>
-              </li>
-            );
-          })}
+          {results.map((item) => (
+            <li key={item.placeId}>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  lastQueryRef.current = item.displayName;
+                  onChange(item.displayName);
+                  setOpen(false);
+                  setResults([]);
+                  onSelect({
+                    address: item.displayName,
+                    neighborhood: item.neighborhood,
+                    lat: item.lat,
+                    lng: item.lng,
+                  });
+                }}
+                className="w-full text-left px-3.5 py-2.5 flex items-start gap-2.5 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-sm text-stone-800 dark:text-stone-100 transition-colors cursor-pointer"
+              >
+                <MapPin className="w-4 h-4 text-[#166534] dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span className="leading-snug">{item.displayName}</span>
+              </button>
+            </li>
+          ))}
         </ul>
       )}
     </div>

@@ -1,22 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AdvancedMarker,
-  InfoWindow,
-  Map as GoogleMap,
-  useMap,
-  useMapsLibrary,
-} from '@vis.gl/react-google-maps';
-import { AlertCircle, Crosshair, ExternalLink, MapPin, Navigation } from 'lucide-react';
+import L from 'leaflet';
+import { Crosshair, ExternalLink, MapPin } from 'lucide-react';
 import type { Delivery, Donation, PublicProfile } from '../types';
 import { formatDistance, getCountdownInfo, haversineKm } from '../lib/validation';
-import { RoutePolyline, type RouteSummary } from './RoutePolyline';
 
 interface NearbyPlaceMarker {
   id: string;
   name: string;
+  kind?: string;
   lat: number;
   lng: number;
   address?: string;
+}
+
+interface RouteSummary {
+  distanceMeters: number;
+  durationSeconds: number;
 }
 
 interface FoodLoopMapProps {
@@ -28,100 +27,119 @@ interface FoodLoopMapProps {
   onSelectDonation: (d: Donation) => void;
 }
 
-function NearbyPlacesFetcher({
-  enabled,
-  center,
-  onResults,
-}: {
-  enabled: boolean;
-  center: { lat: number; lng: number } | null;
-  onResults: (places: NearbyPlaceMarker[]) => void;
-}) {
-  const placesLib = useMapsLibrary('places');
-  const lastKeyRef = useRef<string | null>(null);
-  const onResultsRef = useRef(onResults);
-  useEffect(() => {
-    onResultsRef.current = onResults;
-  });
-
-  const centerKey = center ? `${center.lat.toFixed(3)},${center.lng.toFixed(3)}` : '';
-
-  useEffect(() => {
-    if (!enabled || !placesLib || !centerKey || !center) {
-      onResultsRef.current([]);
-      return;
-    }
-    const key = `${enabled}:${centerKey}`;
-    if (lastKeyRef.current === key) return;
-    let cancelled = false;
-    lastKeyRef.current = key;
-
-    placesLib.Place.searchNearby({
-      fields: ['id', 'displayName', 'location', 'formattedAddress'],
-      locationRestriction: {
-        center: { lat: center.lat, lng: center.lng },
-        radius: 3000,
-      },
-      includedPrimaryTypes: ['restaurant', 'bakery', 'supermarket'],
-      maxResultCount: 10,
-    })
-      .then(({ places }) => {
-        if (cancelled) return;
-        const mapped: NearbyPlaceMarker[] = (places ?? [])
-          .filter((p) => p.location != null)
-          .map((p) => ({
-            id: p.id || Math.random().toString(36).slice(2),
-            name: p.displayName || 'Local Food Business',
-            lat: p.location!.lat(),
-            lng: p.location!.lng(),
-            address: p.formattedAddress || undefined,
-          }));
-        onResultsRef.current(mapped);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-        }
-        console.warn('Places nearby lookup unavailable:', err);
-        onResultsRef.current([]);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [enabled, placesLib, centerKey]);
-
-  return null;
+function escapeText(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-function MapAutoFit({
-  points,
-}: {
-  points: Array<{ lat: number; lng: number }>;
-}) {
-  const map = useMap();
-  const key = points
-    .slice(0, 12)
-    .map((p) => `${p.lat.toFixed(2)},${p.lng.toFixed(2)}`)
-    .join('|');
-  const fittedRef = useRef<string>('');
+function makeBadgeIcon(label: string, bg: string, extraStyle = '') {
+  return L.divIcon({
+    className: 'foodloop-pin',
+    html: `<div style="display:inline-flex;align-items:center;justify-content:center;padding:4px 9px;border-radius:8px;background:${bg};color:#ffffff;font-size:11px;font-weight:600;line-height:1.1;white-space:nowrap;border:1.5px solid rgba(255,255,255,0.92);box-shadow:0 3px 10px rgba(0,0,0,0.22);${extraStyle}">${escapeText(label)}</div>`,
+    iconSize: [0, 0],
+    iconAnchor: [32, 14],
+    popupAnchor: [0, -16],
+  });
+}
 
-  useEffect(() => {
-    if (!map || points.length === 0 || fittedRef.current === key) return;
-    fittedRef.current = key;
-    if (points.length === 1) {
-      map.panTo(points[0]);
-      map.setZoom(13);
-      return;
-    }
-    const bounds = new google.maps.LatLngBounds();
-    points.forEach((p) => bounds.extend(p));
-    map.fitBounds(bounds, 56);
-  }, [map, key]);
+function makeDotIcon(bg: string, size = 14) {
+  return L.divIcon({
+    className: 'foodloop-pin',
+    html: `<div style="width:${size}px;height:${size}px;border-radius:9999px;background:${bg};border:2.5px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.28);"></div>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -size / 2],
+  });
+}
 
-  return null;
+function createDonationPopup(
+  d: Donation,
+  userLocation: { lat: number; lng: number } | null,
+  onSelect: () => void,
+  onRoute: () => void
+): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'p-1 max-w-[230px] text-stone-900';
+
+  const title = document.createElement('p');
+  title.className = 'font-semibold text-sm leading-snug m-0';
+  title.textContent = d.foodName;
+  wrap.appendChild(title);
+
+  const meta = document.createElement('p');
+  meta.className = 'text-xs text-stone-600 mt-0.5 mb-0';
+  meta.textContent = `${d.donorName} · ${d.neighborhood}`;
+  wrap.appendChild(meta);
+
+  const qty = document.createElement('p');
+  qty.className = 'text-xs text-stone-700 mt-1.5 mb-0';
+  qty.textContent = `${d.remainingQuantity} ${d.unit} · ~${d.servings} servings · ${getCountdownInfo(d.expiresAt).label}`;
+  wrap.appendChild(qty);
+
+  if (userLocation) {
+    const dist = document.createElement('p');
+    dist.className = 'text-xs text-emerald-800 font-medium mt-1 mb-0';
+    dist.textContent = formatDistance(haversineKm(userLocation.lat, userLocation.lng, d.approxLat, d.approxLng));
+    wrap.appendChild(dist);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'mt-2.5 flex items-center gap-2';
+
+  const viewBtn = document.createElement('button');
+  viewBtn.type = 'button';
+  viewBtn.className = 'px-2.5 py-1.5 rounded-md bg-[#166534] text-white text-xs font-medium cursor-pointer border-0';
+  viewBtn.textContent = 'View & Request';
+  viewBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onSelect();
+  });
+  actions.appendChild(viewBtn);
+
+  if (userLocation) {
+    const routeBtn = document.createElement('button');
+    routeBtn.type = 'button';
+    routeBtn.className = 'px-2 py-1.5 rounded-md border border-stone-300 bg-white text-stone-800 text-xs font-medium cursor-pointer';
+    routeBtn.textContent = 'Route';
+    routeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onRoute();
+    });
+    actions.appendChild(routeBtn);
+  }
+
+  wrap.appendChild(actions);
+  return wrap;
+}
+
+function createSimplePopup(heading: string, line1: string, line2?: string): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'p-1 max-w-[220px] text-stone-900';
+
+  const title = document.createElement('p');
+  title.className = 'font-semibold text-sm m-0';
+  title.textContent = heading;
+  wrap.appendChild(title);
+
+  if (line1) {
+    const p1 = document.createElement('p');
+    p1.className = 'text-xs text-stone-600 mt-0.5 mb-0';
+    p1.textContent = line1;
+    wrap.appendChild(p1);
+  }
+
+  if (line2) {
+    const p2 = document.createElement('p');
+    p2.className = 'text-[11px] text-stone-500 mt-1 mb-0';
+    p2.textContent = line2;
+    wrap.appendChild(p2);
+  }
+
+  return wrap;
 }
 
 export function FoodLoopMap({
@@ -132,7 +150,17 @@ export function FoodLoopMap({
   onRequestLocation,
   onSelectDonation,
 }: FoodLoopMapProps) {
-  const mapsApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const routeLayerRef = useRef<L.Polyline | null>(null);
+  const fittedKeyRef = useRef<string>('');
+  const userPannedRef = useRef(false);
+
+  const onSelectDonationRef = useRef(onSelectDonation);
+  useEffect(() => {
+    onSelectDonationRef.current = onSelectDonation;
+  });
 
   const [showAvailable, setShowAvailable] = useState(true);
   const [showUrgent, setShowUrgent] = useState(true);
@@ -141,16 +169,10 @@ export function FoodLoopMap({
   const [showVolunteers, setShowVolunteers] = useState(true);
 
   const [nearbyPlaces, setNearbyPlaces] = useState<NearbyPlaceMarker[]>([]);
-  const [activeInfo, setActiveInfo] = useState<
-    | { kind: 'donation'; data: Donation }
-    | { kind: 'ngo'; data: PublicProfile }
-    | { kind: 'place'; data: NearbyPlaceMarker }
-    | { kind: 'volunteer'; data: Delivery }
-    | null
-  >(null);
-  const [routeTarget, setRouteTarget] = useState<google.maps.LatLngLiteral | null>(null);
+  const [routeTarget, setRouteTarget] = useState<{ lat: number; lng: number } | null>(null);
   const [routeSummary, setRouteSummary] = useState<RouteSummary | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [routeLoading, setRouteLoading] = useState(false);
 
   const visibleDonations = useMemo(() => {
     return donations.filter((d) => {
@@ -189,36 +211,238 @@ export function FoodLoopMap({
     [deliveries, showVolunteers]
   );
 
-  const allPoints = useMemo(() => {
-    const pts: Array<{ lat: number; lng: number }> = [];
-    if (userLocation) pts.push(userLocation);
-    visibleDonations.forEach((d) => pts.push({ lat: d.approxLat, lng: d.approxLng }));
-    ngoMarkers.forEach((n) => pts.push({ lat: n.approxLat!, lng: n.approxLng! }));
-    activeVolunteerMarkers.forEach((v) => pts.push({ lat: v.currentLat!, lng: v.currentLng! }));
-    return pts;
-  }, [userLocation, visibleDonations, ngoMarkers, activeVolunteerMarkers]);
-
-  const mapCenter = userLocation
-    ? userLocation
-    : visibleDonations.length > 0
-      ? { lat: visibleDonations[0].approxLat, lng: visibleDonations[0].approxLng }
-      : { lat: 20.5937, lng: 78.9629 };
-
   const searchCenter = userLocation || (visibleDonations[0] ? { lat: visibleDonations[0].approxLat, lng: visibleDonations[0].approxLng } : null);
+  const searchCenterKey = searchCenter ? `${searchCenter.lat.toFixed(3)},${searchCenter.lng.toFixed(3)}` : '';
 
-  if (!mapsApiKey) {
-    return (
-      <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#141D17] p-8 text-center">
-        <AlertCircle className="w-8 h-8 mx-auto mb-3 text-amber-600" />
-        <h3 className="font-display font-semibold text-stone-900 dark:text-stone-100 mb-1">
-          Google Maps API key required
-        </h3>
-        <p className="text-sm text-stone-600 dark:text-stone-400 max-w-md mx-auto">
-          Configure <code className="font-mono text-xs">VITE_GOOGLE_MAPS_API_KEY</code> in your environment secrets to view live markers, Places discovery, and route navigation.
-        </p>
-      </div>
-    );
-  }
+  // Initialize Leaflet map once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const initialCenter = userLocation
+      ? [userLocation.lat, userLocation.lng] as [number, number]
+      : visibleDonations.length > 0
+        ? [visibleDonations[0].approxLat, visibleDonations[0].approxLng] as [number, number]
+        : [20.5937, 78.9629] as [number, number];
+
+    const map = L.map(containerRef.current, {
+      center: initialCenter,
+      zoom: userLocation || visibleDonations.length > 0 ? 12 : 4,
+      zoomControl: true,
+    });
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
+    }).addTo(map);
+
+    map.on('dragstart', () => {
+      userPannedRef.current = true;
+    });
+
+    const markersLayer = L.layerGroup().addTo(map);
+    mapRef.current = map;
+    markersLayerRef.current = markersLayer;
+
+    const timer = window.setTimeout(() => {
+      map.invalidateSize();
+    }, 150);
+
+    return () => {
+      window.clearTimeout(timer);
+      map.remove();
+      mapRef.current = null;
+      markersLayerRef.current = null;
+      routeLayerRef.current = null;
+    };
+  }, []);
+
+  // Fetch nearby food businesses via free Overpass API proxy
+  useEffect(() => {
+    if (!showRestaurants || !searchCenterKey || !searchCenter) {
+      setNearbyPlaces([]);
+      return;
+    }
+    const controller = new AbortController();
+    fetch(`/api/nearby-food?lat=${encodeURIComponent(searchCenter.lat)}&lng=${encodeURIComponent(searchCenter.lng)}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : { places: [] }))
+      .then((data: { places?: NearbyPlaceMarker[] }) => {
+        setNearbyPlaces(Array.isArray(data.places) ? data.places : []);
+      })
+      .catch((err: unknown) => {
+        if ((err as Error)?.name !== 'AbortError') {
+          setNearbyPlaces([]);
+        }
+      });
+
+    return () => controller.abort();
+  }, [showRestaurants, searchCenterKey]);
+
+  // Sync markers and fit bounds cleanly
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = markersLayerRef.current;
+    if (!map || !layer) return;
+
+    layer.clearLayers();
+    const boundsPoints: L.LatLngExpression[] = [];
+
+    if (userLocation) {
+      const userMarker = L.marker([userLocation.lat, userLocation.lng], {
+        icon: makeDotIcon('#2563eb', 16),
+        title: 'Your current location',
+        zIndexOffset: 500,
+      }).bindPopup(createSimplePopup('Your Location', `${userLocation.lat.toFixed(5)}, ${userLocation.lng.toFixed(5)}`));
+      layer.addLayer(userMarker);
+      boundsPoints.push([userLocation.lat, userLocation.lng]);
+    }
+
+    visibleDonations.forEach((d) => {
+      const info = getCountdownInfo(d.expiresAt);
+      const marker = L.marker([d.approxLat, d.approxLng], {
+        icon: makeBadgeIcon(`${d.servings} meals`, info.isUrgent ? '#ea580c' : '#166534'),
+        title: `${d.foodName} — ${d.donorName}`,
+        zIndexOffset: info.isUrgent ? 300 : 200,
+      });
+      marker.bindPopup(() =>
+        createDonationPopup(
+          d,
+          userLocation,
+          () => onSelectDonationRef.current(d),
+          () => setRouteTarget({ lat: d.approxLat, lng: d.approxLng })
+        )
+      );
+      layer.addLayer(marker);
+      boundsPoints.push([d.approxLat, d.approxLng]);
+    });
+
+    ngoMarkers.forEach((ngo) => {
+      const marker = L.marker([ngo.approxLat!, ngo.approxLng!], {
+        icon: makeBadgeIcon('NGO', '#0f172a'),
+        title: ngo.organization || ngo.displayName,
+        zIndexOffset: 150,
+      }).bindPopup(
+        createSimplePopup(
+          ngo.organization || ngo.displayName,
+          ngo.city || 'Verified community partner'
+        )
+      );
+      layer.addLayer(marker);
+      boundsPoints.push([ngo.approxLat!, ngo.approxLng!]);
+    });
+
+    if (showRestaurants) {
+      nearbyPlaces.forEach((p) => {
+        const marker = L.marker([p.lat, p.lng], {
+          icon: makeDotIcon('#f59e0b', 12),
+          title: p.name,
+        }).bindPopup(
+          createSimplePopup(
+            p.name,
+            p.address || (p.kind ? `Nearby ${p.kind}` : 'Nearby food business'),
+            'Source: OpenStreetMap Overpass'
+          )
+        );
+        layer.addLayer(marker);
+      });
+    }
+
+    activeVolunteerMarkers.forEach((del) => {
+      const marker = L.marker([del.currentLat!, del.currentLng!], {
+        icon: makeBadgeIcon('Live', '#1d4ed8'),
+        title: `Volunteer: ${del.volunteerName || 'Courier'}`,
+        zIndexOffset: 450,
+      }).bindPopup(
+        createSimplePopup(
+          del.foodName || 'Active Delivery',
+          `Volunteer: ${del.volunteerName || 'Courier'} · ${del.status.replace(/_/g, ' ')}`
+        )
+      );
+      layer.addLayer(marker);
+      boundsPoints.push([del.currentLat!, del.currentLng!]);
+    });
+
+    const fitKey = boundsPoints
+      .slice(0, 12)
+      .map((pt) => {
+        const [lat, lng] = pt as [number, number];
+        return `${lat.toFixed(2)},${lng.toFixed(2)}`;
+      })
+      .join('|');
+
+    if (boundsPoints.length > 0 && fitKey !== fittedKeyRef.current && !userPannedRef.current) {
+      fittedKeyRef.current = fitKey;
+      if (boundsPoints.length === 1) {
+        map.setView(boundsPoints[0], 13, { animate: true });
+      } else {
+        map.fitBounds(L.latLngBounds(boundsPoints), { padding: [52, 52], maxZoom: 15 });
+      }
+    }
+  }, [userLocation, visibleDonations, ngoMarkers, showRestaurants, nearbyPlaces, activeVolunteerMarkers]);
+
+  // Compute driving route via free OSRM proxy
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (routeLayerRef.current) {
+      routeLayerRef.current.remove();
+      routeLayerRef.current = null;
+    }
+
+    if (!routeTarget || !userLocation) {
+      setRouteSummary(null);
+      setRouteError(null);
+      setRouteLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setRouteLoading(true);
+    setRouteError(null);
+
+    fetch(
+      `/api/route?origin=${encodeURIComponent(`${userLocation.lat},${userLocation.lng}`)}&destination=${encodeURIComponent(`${routeTarget.lat},${routeTarget.lng}`)}`,
+      { signal: controller.signal }
+    )
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(body.error || 'Could not compute route right now.');
+        }
+        return res.json() as Promise<{
+          distanceMeters: number;
+          durationSeconds: number;
+          coordinates: Array<[number, number]>;
+        }>;
+      })
+      .then((data) => {
+        if (!mapRef.current) return;
+        setRouteLoading(false);
+        setRouteSummary({
+          distanceMeters: data.distanceMeters,
+          durationSeconds: data.durationSeconds,
+        });
+        if (Array.isArray(data.coordinates) && data.coordinates.length > 0) {
+          const polyline = L.polyline(data.coordinates, {
+            color: '#166534',
+            weight: 5,
+            opacity: 0.85,
+          }).addTo(mapRef.current);
+          routeLayerRef.current = polyline;
+          mapRef.current.fitBounds(polyline.getBounds(), { padding: [48, 48] });
+        }
+      })
+      .catch((err: unknown) => {
+        if ((err as Error)?.name === 'AbortError') return;
+        setRouteLoading(false);
+        setRouteSummary(null);
+        setRouteError(err instanceof Error ? err.message : 'Unable to compute route.');
+      });
+
+    return () => controller.abort();
+  }, [routeTarget, userLocation]);
 
   return (
     <div className="rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#141D17] overflow-hidden">
@@ -251,7 +475,10 @@ export function FoodLoopMap({
 
         <button
           type="button"
-          onClick={onRequestLocation}
+          onClick={() => {
+            userPannedRef.current = false;
+            onRequestLocation();
+          }}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-200 hover:border-[#166534] whitespace-nowrap cursor-pointer"
         >
           <Crosshair className="w-3.5 h-3.5" />
@@ -259,196 +486,12 @@ export function FoodLoopMap({
         </button>
       </div>
 
-      {/* Explicit-height Map container (CF2) */}
+      {/* Explicit-height Leaflet Map container */}
       <div className="relative w-full h-[440px] lg:h-[520px]">
-        <GoogleMap
-          mapId="DEMO_MAP_ID"
-          internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-          defaultCenter={mapCenter}
-          defaultZoom={allPoints.length > 0 ? 12 : 4}
-          gestureHandling="greedy"
-          style={{ width: '100%', height: '100%' }}
-        >
-          <MapAutoFit points={allPoints} />
-          <NearbyPlacesFetcher
-            enabled={showRestaurants}
-            center={searchCenter}
-            onResults={setNearbyPlaces}
-          />
-
-          {routeTarget && userLocation && (
-            <RoutePolyline
-              origin={userLocation}
-              destination={routeTarget}
-              travelMode="DRIVING"
-              onSummary={setRouteSummary}
-              onError={setRouteError}
-            />
-          )}
-
-          {/* Real user location marker */}
-          {userLocation && (
-            <AdvancedMarker position={userLocation} title="Your current location">
-              <div className="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md" />
-            </AdvancedMarker>
-          )}
-
-          {/* Approximate donation markers (protects exact donor address) */}
-          {visibleDonations.map((d) => {
-            const info = getCountdownInfo(d.expiresAt);
-            return (
-              <AdvancedMarker
-                key={d.id}
-                position={{ lat: d.approxLat, lng: d.approxLng }}
-                title={`${d.foodName} — ${d.donorName}`}
-                onClick={() => setActiveInfo({ kind: 'donation', data: d })}
-              >
-                <div
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white shadow-md border border-white/80 whitespace-nowrap ${
-                    info.isUrgent ? 'bg-[#ea580c]' : 'bg-[#166534]'
-                  }`}
-                >
-                  {d.servings} meals
-                </div>
-              </AdvancedMarker>
-            );
-          })}
-
-          {/* Verified NGO markers */}
-          {ngoMarkers.map((ngo) => (
-            <AdvancedMarker
-              key={ngo.uid}
-              position={{ lat: ngo.approxLat!, lng: ngo.approxLng! }}
-              title={ngo.organization || ngo.displayName}
-              onClick={() => setActiveInfo({ kind: 'ngo', data: ngo })}
-            >
-              <div className="px-2 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-medium shadow-md border border-white/80">
-                NGO
-              </div>
-            </AdvancedMarker>
-          ))}
-
-          {/* Places API (New) nearby restaurants/bakeries/supermarkets */}
-          {showRestaurants &&
-            nearbyPlaces.map((p) => (
-              <AdvancedMarker
-                key={p.id}
-                position={{ lat: p.lat, lng: p.lng }}
-                title={p.name}
-                onClick={() => setActiveInfo({ kind: 'place', data: p })}
-              >
-                <div className="w-3.5 h-3.5 rounded-full bg-amber-500 border-2 border-white shadow" />
-              </AdvancedMarker>
-            ))}
-
-          {/* Authorized live volunteer markers */}
-          {activeVolunteerMarkers.map((del) => (
-            <AdvancedMarker
-              key={del.requestId}
-              position={{ lat: del.currentLat!, lng: del.currentLng! }}
-              title={`Volunteer: ${del.volunteerName || 'Courier'}`}
-              onClick={() => setActiveInfo({ kind: 'volunteer', data: del })}
-            >
-              <div className="px-2.5 py-1 rounded-lg bg-blue-700 text-white text-[11px] font-semibold shadow-md border border-white flex items-center gap-1">
-                <Navigation className="w-3 h-3" />
-                Live
-              </div>
-            </AdvancedMarker>
-          ))}
-
-          {/* InfoWindow */}
-          {activeInfo?.kind === 'donation' && (
-            <InfoWindow
-              position={{ lat: activeInfo.data.approxLat, lng: activeInfo.data.approxLng }}
-              onCloseClick={() => setActiveInfo(null)}
-            >
-              <div className="p-1 max-w-[230px] text-stone-900">
-                <p className="font-semibold text-sm leading-snug">{activeInfo.data.foodName}</p>
-                <p className="text-xs text-stone-600 mt-0.5">
-                  {activeInfo.data.donorName} · {activeInfo.data.neighborhood}
-                </p>
-                <p className="text-xs text-stone-700 mt-1.5">
-                  {activeInfo.data.remainingQuantity} {activeInfo.data.unit} · ~{activeInfo.data.servings} servings ·{' '}
-                  {getCountdownInfo(activeInfo.data.expiresAt).label}
-                </p>
-                {userLocation && (
-                  <p className="text-xs text-emerald-800 font-medium mt-1">
-                    {formatDistance(
-                      haversineKm(
-                        userLocation.lat,
-                        userLocation.lng,
-                        activeInfo.data.approxLat,
-                        activeInfo.data.approxLng
-                      )
-                    )}
-                  </p>
-                )}
-                <div className="mt-2.5 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onSelectDonation(activeInfo.data)}
-                    className="px-2.5 py-1.5 rounded-md bg-[#166534] text-white text-xs font-medium cursor-pointer"
-                  >
-                    View &amp; Request
-                  </button>
-                  {userLocation && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRouteTarget({ lat: activeInfo.data.approxLat, lng: activeInfo.data.approxLng })
-                      }
-                      className="px-2 py-1.5 rounded-md border border-stone-300 text-stone-800 text-xs font-medium cursor-pointer"
-                    >
-                      Route
-                    </button>
-                  )}
-                </div>
-              </div>
-            </InfoWindow>
-          )}
-
-          {activeInfo?.kind === 'ngo' && (
-            <InfoWindow
-              position={{ lat: activeInfo.data.approxLat!, lng: activeInfo.data.approxLng! }}
-              onCloseClick={() => setActiveInfo(null)}
-            >
-              <div className="p-1 max-w-[200px] text-stone-900">
-                <p className="font-semibold text-sm">{activeInfo.data.organization || activeInfo.data.displayName}</p>
-                <p className="text-xs text-stone-600 mt-0.5">{activeInfo.data.city || 'Community partner'}</p>
-              </div>
-            </InfoWindow>
-          )}
-
-          {activeInfo?.kind === 'place' && (
-            <InfoWindow
-              position={{ lat: activeInfo.data.lat, lng: activeInfo.data.lng }}
-              onCloseClick={() => setActiveInfo(null)}
-            >
-              <div className="p-1 max-w-[220px] text-stone-900">
-                <p className="font-semibold text-sm">{activeInfo.data.name}</p>
-                {activeInfo.data.address && <p className="text-xs text-stone-600 mt-0.5">{activeInfo.data.address}</p>}
-                <p className="text-[11px] text-stone-500 mt-1">Nearby food business via Google Places</p>
-              </div>
-            </InfoWindow>
-          )}
-
-          {activeInfo?.kind === 'volunteer' && (
-            <InfoWindow
-              position={{ lat: activeInfo.data.currentLat!, lng: activeInfo.data.currentLng! }}
-              onCloseClick={() => setActiveInfo(null)}
-            >
-              <div className="p-1 max-w-[210px] text-stone-900">
-                <p className="font-semibold text-sm">{activeInfo.data.foodName}</p>
-                <p className="text-xs text-stone-600 mt-0.5">
-                  Volunteer: {activeInfo.data.volunteerName} · {activeInfo.data.status.replace(/_/g, ' ')}
-                </p>
-              </div>
-            </InfoWindow>
-          )}
-        </GoogleMap>
+        <div ref={containerRef} className="w-full h-full" />
 
         {visibleDonations.length === 0 && !showRestaurants && activeVolunteerMarkers.length === 0 && (
-          <div className="pointer-events-none absolute inset-x-4 bottom-4 flex justify-center">
+          <div className="pointer-events-none absolute inset-x-4 bottom-4 z-[400] flex justify-center">
             <div className="px-4 py-2 rounded-xl bg-white/95 dark:bg-[#141D17]/95 border border-stone-200 dark:border-stone-700 text-xs text-stone-700 dark:text-stone-200 shadow-sm flex items-center gap-2">
               <MapPin className="w-3.5 h-3.5 text-[#166534]" />
               No active donation pins yet. Enable &ldquo;Restaurants nearby&rdquo; or publish the first donation.
@@ -459,15 +502,17 @@ export function FoodLoopMap({
 
       {/* Route summary & privacy notice strip */}
       <div className="px-4 py-3 border-t border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600 dark:text-stone-400">
-        {routeSummary ? (
-          <div className="flex items-center gap-3 text-stone-900 dark:text-stone-100 font-medium">
+        {routeLoading ? (
+          <span className="text-stone-700 dark:text-stone-300 font-medium">Calculating route…</span>
+        ) : routeSummary ? (
+          <div className="flex flex-wrap items-center gap-3 text-stone-900 dark:text-stone-100 font-medium">
             <span className="tabular-nums">
               Approx route: {(routeSummary.distanceMeters / 1000).toFixed(1)} km ·{' '}
-              {Math.max(1, Math.round(routeSummary.durationMillis / 60000))} min drive
+              {Math.max(1, Math.round(routeSummary.durationSeconds / 60))} min drive
             </span>
-            {routeTarget && (
+            {routeTarget && userLocation && (
               <a
-                href={`https://www.google.com/maps/dir/?api=1&destination=${routeTarget.lat},${routeTarget.lng}`}
+                href={`https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${userLocation.lat},${userLocation.lng};${routeTarget.lat},${routeTarget.lng}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-[#166534] dark:text-emerald-400 underline"

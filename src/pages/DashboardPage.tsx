@@ -41,6 +41,7 @@ import {
 import { formatShortDate, getHeroBadge } from '../lib/validation';
 import { FOOD_CATEGORIES, type DonationPrivateContact, type FoodRequest } from '../types';
 import { LiveTrackerModal } from '../components/LiveTrackerModal';
+import { LocationPickerMap } from '../components/LocationPickerMap';
 import { PlacesAddressInput } from '../components/PlacesAddressInput';
 
 type DashTab = 'donor' | 'receiver' | 'volunteer' | 'notifications';
@@ -71,6 +72,7 @@ export function DashboardPage() {
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [slotInputs, setSlotInputs] = useState<Record<string, string>>({});
   const [destInputs, setDestInputs] = useState<Record<string, { address: string; lat?: number; lng?: number }>>({});
+  const [openDestMapId, setOpenDestMapId] = useState<string | null>(null);
   const [privateContacts, setPrivateContacts] = useState<Record<string, DonationPrivateContact>>({});
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [certOpen, setCertOpen] = useState(false);
@@ -617,7 +619,7 @@ export function DashboardPage() {
                               Option A: Self-Pickup (Free)
                             </h4>
                             <p className="text-xs text-stone-600 dark:text-stone-400">
-                              Collect directly from the donor using Google Maps directions and your unique QR/OTP pass.
+                              Collect directly from the donor using OpenStreetMap directions and your unique QR/OTP pass.
                             </p>
                             <input
                               type="text"
@@ -670,6 +672,32 @@ export function DashboardPage() {
                                 />
                                 <button
                                   type="button"
+                                  onClick={() => setOpenDestMapId((prev) => (prev === r.id ? null : r.id))}
+                                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#166534] dark:text-emerald-400 hover:underline cursor-pointer"
+                                >
+                                  <MapPin className="w-3.5 h-3.5" />
+                                  {openDestMapId === r.id ? 'Hide Map Picker' : 'Confirm Location on Map'}
+                                </button>
+                                {openDestMapId === r.id && (
+                                  <LocationPickerMap
+                                    heightClass="h-[220px]"
+                                    initialCoords={
+                                      destInputs[r.id]?.lat !== undefined && destInputs[r.id]?.lng !== undefined
+                                        ? { lat: destInputs[r.id]!.lat!, lng: destInputs[r.id]!.lng! }
+                                        : null
+                                    }
+                                    confirmedLabel={destInputs[r.id]?.address}
+                                    onConfirm={(loc) => {
+                                      setDestInputs((prev) => ({
+                                        ...prev,
+                                        [r.id]: { address: loc.address, lat: loc.lat, lng: loc.lng },
+                                      }));
+                                      showToast('Delivery location confirmed.', 'success');
+                                    }}
+                                  />
+                                )}
+                                <button
+                                  type="button"
                                   onClick={async () => {
                                     const dest = destInputs[r.id];
                                     await selectCollectionMethod({
@@ -703,12 +731,12 @@ export function DashboardPage() {
                                 <p className="text-stone-800 dark:text-stone-200">{contact.exactAddress}</p>
                                 {contact.contactPhone && <p className="text-stone-600 dark:text-stone-400">Phone: {contact.contactPhone}</p>}
                                 <a
-                                  href={`https://www.google.com/maps/dir/?api=1&destination=${contact.exactLat},${contact.exactLng}`}
+                                  href={`https://www.openstreetmap.org/?mlat=${contact.exactLat}&mlon=${contact.exactLng}#map=16/${contact.exactLat}/${contact.exactLng}`}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1 text-[#166534] dark:text-emerald-400 font-semibold underline pt-1"
                                 >
-                                  Open Google Maps Directions <ExternalLink className="w-3 h-3" />
+                                  Open OpenStreetMap Directions <ExternalLink className="w-3 h-3" />
                                 </a>
                               </div>
                             ) : (

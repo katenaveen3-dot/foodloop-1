@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { APIProvider } from '@vis.gl/react-google-maps';
+import { useState } from 'react';
 import { X } from 'lucide-react';
 import { AppProvider, useApp } from './contexts/AppContext';
 import { Navbar } from './components/Navbar';
@@ -16,33 +15,9 @@ import type { Donation } from './types';
 function FoodLoopShell() {
   const { page, toast, clearToast } = useApp();
   const [selectedDonation, setSelectedDonation] = useState<Donation | null>(null);
-  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
-
-  useEffect(() => {
-    const handler = () => setGmpQuotaExceeded(true);
-    window.addEventListener('gmp-quota-exceeded', handler);
-    return () => window.removeEventListener('gmp-quota-exceeded', handler);
-  }, []);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAFBF9] text-[#111A14] dark:bg-[#0D130F] dark:text-[#F1F5F2] transition-colors duration-200">
-      {gmpQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
-
       <Navbar />
 
       <main className="flex-1">
@@ -92,21 +67,9 @@ function FoodLoopShell() {
 }
 
 export default function App() {
-  const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
-
-  const content = (
+  return (
     <AppProvider>
       <FoodLoopShell />
     </AppProvider>
-  );
-
-  if (!apiKey) {
-    return content;
-  }
-
-  return (
-    <APIProvider apiKey={apiKey} libraries={['places', 'routes', 'marker']}>
-      {content}
-    </APIProvider>
   );
 }

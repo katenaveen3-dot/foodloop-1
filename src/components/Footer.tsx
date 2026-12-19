@@ -27,12 +27,12 @@ export function Footer() {
             My Dashboard
           </button>
           <a
-            href="https://cloud.google.com/maps-platform/terms?utm_campaign=gmp_mcp_codeassist_v1_aistudio"
+            href="https://www.openstreetmap.org/copyright"
             target="_blank"
             rel="noopener noreferrer"
             className="hover:text-stone-900 dark:hover:text-white"
           >
-            Maps Terms
+            © OpenStreetMap
           </a>
         </nav>
       </div>
