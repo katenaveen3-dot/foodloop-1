@@ -14,6 +14,7 @@ export function AuthOnboardingModal() {
   const [dietaryPref, setDietaryPref] = useState<'all' | 'veg' | 'non-veg'>('all');
   const [saving, setSaving] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
     if (profile) {
@@ -31,9 +32,12 @@ export function AuthOnboardingModal() {
   if (!authModalOpen) return null;
 
   const handleGoogle = async () => {
+    setAuthError(null);
     setSigningIn(true);
     try {
       await signInWithGoogle();
+    } catch (err: unknown) {
+      setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled or failed.');
     } finally {
       setSigningIn(false);
     }
@@ -96,6 +100,12 @@ export function AuthOnboardingModal() {
                 Sign in with your Google account to donate surplus food, request verified meals, volunteer for deliveries, and receive live notifications.
               </p>
             </div>
+
+            {authError && (
+              <p className="text-xs text-orange-700 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900 px-3 py-2 rounded-lg">
+                {authError}
+              </p>
+            )}
 
             <button
               type="button"
