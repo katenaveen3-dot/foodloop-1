@@ -22,24 +22,22 @@ export function formatFirebaseAuthError(error: unknown): string {
       : '';
 
   switch (code) {
-    case 'auth/invalid-credential':
-    case 'auth/wrong-password':
-    case 'auth/user-not-found':
-      return 'Invalid email or password. Please check your credentials and try again.';
-    case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Try signing in instead.';
-    case 'auth/weak-password':
-      return 'Password must be at least 6 characters long.';
-    case 'auth/invalid-email':
-      return 'Please enter a valid email address.';
+    case 'auth/popup-blocked':
+      return 'Sign-in popup was blocked by your browser. Please allow popups for this site and click Continue with Google again.';
+    case 'auth/cancelled-popup-request':
+      return 'Another sign-in window is already open. Please finish or close it and try again.';
+    case 'auth/popup-closed-by-user':
+      return 'Sign-in window was closed before completing.';
+    case 'auth/network-request-failed':
+      return 'Network error while reaching Google Sign-In. Check your internet connection and try again.';
+    case 'auth/internal-error':
+      return 'Google Sign-In hit a temporary error. Please refresh the page and try again.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     case 'auth/operation-not-allowed':
-      return 'This sign-in method is not enabled yet in your Firebase Console (Authentication → Sign-in method).';
+      return 'Google Sign-In is not enabled for this Firebase project yet.';
     case 'auth/unauthorized-domain':
-      return 'This domain is not authorized yet in your Firebase Console (Authentication → Settings → Authorized domains).';
-    case 'auth/popup-closed-by-user':
-      return 'Sign-in window was closed before completing.';
+      return 'This app domain is not currently authorized for Google Sign-In.';
     default:
       return error instanceof Error ? error.message : 'Authentication failed. Please try again.';
   }

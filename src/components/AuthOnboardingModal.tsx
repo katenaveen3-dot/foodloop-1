@@ -5,7 +5,17 @@ import { createOrUpdateProfile } from '../services/foodloopService';
 import type { UserRole } from '../types';
 
 export function AuthOnboardingModal() {
-  const { authModalOpen, setAuthModalOpen, user, profile, setProfile, signInWithGoogle, showToast } = useApp();
+  const {
+    authModalOpen,
+    setAuthModalOpen,
+    user,
+    isEmailVerified,
+    profile,
+    setProfile,
+    signInWithGoogle,
+    signOutUser,
+    showToast,
+  } = useApp();
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<UserRole>('donor');
   const [organization, setOrganization] = useState('');
@@ -119,6 +129,24 @@ export function AuthOnboardingModal() {
             <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
               FoodLoop is completely free. Your exact street address and contact details remain private and are shared only after you approve a pickup or assign a volunteer.
             </p>
+          </div>
+        ) : !isEmailVerified ? (
+          <div className="space-y-5">
+            <div>
+              <h2 id="auth-modal-title" className="font-display text-2xl font-bold text-stone-900 dark:text-stone-100">
+                Verify Your Account
+              </h2>
+              <p className="mt-2 text-sm text-stone-600 dark:text-stone-400 leading-relaxed">
+                This signed-in account ({user.email || 'no email'}) does not have a verified email yet. Sign out and continue with Google to access FoodLoop immediately.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              className="w-full py-3 rounded-xl bg-[#166534] hover:bg-[#15803d] text-white text-sm font-medium transition-colors cursor-pointer"
+            >
+              Sign Out &amp; Use Google Sign-In
+            </button>
           </div>
         ) : (
           <form onSubmit={handleSaveProfile} className="space-y-5">

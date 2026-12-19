@@ -139,8 +139,24 @@ export async function uploadDonationImage(file: File): Promise<string> {
   if (!uid) throw new Error('Please sign in before uploading an image.');
   const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
   const storageRef = ref(storage, `donations/${uid}/${Date.now()}.${ext}`);
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  return getDownloadURL(storageRef);
+  try {
+    await uploadBytes(storageRef, file, { contentType: file.type });
+    return await getDownloadURL(storageRef);
+  } catch (error: unknown) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (
+      code === 'storage/bucket-not-found' ||
+      code === 'storage/object-not-found' ||
+      code === 'storage/unauthorized' ||
+      code === 'storage/unknown'
+    ) {
+      throw new Error('Custom photo upload is not enabled on this project yet.');
+    }
+    throw error;
+  }
 }
 
 export async function sendNotification(params: {

@@ -1,10 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
-  createUserWithEmailAndPassword,
   onAuthStateChanged,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
   type User,
@@ -50,11 +46,6 @@ interface AppContextValue {
   authModalOpen: boolean;
   setAuthModalOpen: (v: boolean) => void;
   signInWithGoogle: () => Promise<void>;
-  signInWithEmail: (email: string, password: string) => Promise<void>;
-  registerWithEmail: (email: string, password: string) => Promise<void>;
-  sendPasswordReset: (email: string) => Promise<void>;
-  resendVerificationEmail: () => Promise<void>;
-  refreshUserVerification: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   donations: Donation[];
   donationsLoading: boolean;
@@ -396,91 +387,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [showToast]);
 
-  const signInWithEmail = useCallback(
-    async (email: string, password: string) => {
-      try {
-        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-        setIsEmailVerified(Boolean(cred.user.emailVerified));
-        if (!cred.user.emailVerified) {
-          showToast('Please verify your email address before continuing.', 'info');
-        } else {
-          showToast('Signed in successfully.', 'success');
-        }
-      } catch (err: unknown) {
-        const msg = formatFirebaseAuthError(err);
-        showToast(msg, 'error');
-        throw new Error(msg);
-      }
-    },
-    [showToast]
-  );
-
-  const registerWithEmail = useCallback(
-    async (email: string, password: string) => {
-      try {
-        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-        await sendEmailVerification(cred.user);
-        setIsEmailVerified(false);
-        showToast('Account created! Check your email to verify your address.', 'success');
-      } catch (err: unknown) {
-        const msg = formatFirebaseAuthError(err);
-        showToast(msg, 'error');
-        throw new Error(msg);
-      }
-    },
-    [showToast]
-  );
-
-  const sendPasswordReset = useCallback(
-    async (email: string) => {
-      try {
-        await sendPasswordResetEmail(auth, email.trim());
-        showToast('Password reset email sent. Check your inbox.', 'success');
-      } catch (err: unknown) {
-        const msg = formatFirebaseAuthError(err);
-        showToast(msg, 'error');
-        throw new Error(msg);
-      }
-    },
-    [showToast]
-  );
-
-  const resendVerificationEmail = useCallback(async () => {
-    if (!auth.currentUser) return;
-    try {
-      await sendEmailVerification(auth.currentUser);
-      showToast('Verification email sent. Check your inbox and spam folder.', 'success');
-    } catch (err: unknown) {
-      const msg = formatFirebaseAuthError(err);
-      showToast(msg, 'error');
-      throw new Error(msg);
-    }
-  }, [showToast]);
-
-  const refreshUserVerification = useCallback(async (): Promise<boolean> => {
-    if (!auth.currentUser) return false;
-    try {
-      await auth.currentUser.reload();
-      await auth.currentUser.getIdToken(true);
-      const verified = Boolean(auth.currentUser.emailVerified);
-      setIsEmailVerified(verified);
-      setUser(auth.currentUser);
-      if (verified) {
-        const snap = await getDoc(doc(db, 'users', auth.currentUser.uid));
-        if (snap.exists()) {
-          setProfile(snap.data() as UserProfile);
-        }
-        showToast('Email verified! You can now continue.', 'success');
-      } else {
-        showToast('Your email is not verified yet. Please click the link in your inbox.', 'info');
-      }
-      return verified;
-    } catch (err: unknown) {
-      showToast(formatFirebaseAuthError(err), 'error');
-      return false;
-    }
-  }, [showToast]);
-
   const signOutUser = useCallback(async () => {
     try {
       await firebaseSignOut(auth);
@@ -544,11 +450,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       authModalOpen,
       setAuthModalOpen,
       signInWithGoogle,
-      signInWithEmail,
-      registerWithEmail,
-      sendPasswordReset,
-      resendVerificationEmail,
-      refreshUserVerification,
       signOutUser,
       donations,
       donationsLoading,
@@ -584,11 +485,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       profile,
       authModalOpen,
       signInWithGoogle,
-      signInWithEmail,
-      registerWithEmail,
-      sendPasswordReset,
-      resendVerificationEmail,
-      refreshUserVerification,
       signOutUser,
       donations,
       donationsLoading,
