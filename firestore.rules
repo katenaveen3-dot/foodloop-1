@@ -47,6 +47,18 @@ service cloud.firestore {
       return !(key in data) || (data[key] is bool);
     }
 
+    function isOptLat(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= -90 && data[key] <= 90);
+    }
+
+    function isOptLng(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= -180 && data[key] <= 180);
+    }
+
+    function isZeroOrAbsent(data, key) {
+      return !(key in data) || data[key] == 0;
+    }
+
     function isAdmin() {
       return isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
@@ -200,8 +212,8 @@ service cloud.firestore {
         && isOptStr(data, 'handoverOtp', 12)
         && isOptStr(data, 'qrToken', 100)
         && isOptStr(data, 'destinationAddress', 240)
-        && isOptNum(data, 'destinationLat')
-        && isOptNum(data, 'destinationLng')
+        && isOptLat(data, 'destinationLat')
+        && isOptLng(data, 'destinationLng')
         && isStr(data.createdAt, 64)
         && isStr(data.updatedAt, 64);
     }
@@ -226,14 +238,14 @@ service cloud.firestore {
         && isOptStr(data, 'volunteerName', 120)
         && data.status in ['assigned', 'en_route_pickup', 'picked_up', 'en_route_dropoff', 'delivered', 'cancelled']
         && data.locationSharingActive is bool
-        && isOptNum(data, 'currentLat')
-        && isOptNum(data, 'currentLng')
+        && isOptLat(data, 'currentLat')
+        && isOptLng(data, 'currentLng')
         && isOptStr(data, 'pickupAddress', 240)
-        && isOptNum(data, 'pickupLat')
-        && isOptNum(data, 'pickupLng')
+        && isOptLat(data, 'pickupLat')
+        && isOptLng(data, 'pickupLng')
         && isOptStr(data, 'dropoffAddress', 240)
-        && isOptNum(data, 'dropoffLat')
-        && isOptNum(data, 'dropoffLng')
+        && isOptLat(data, 'dropoffLat')
+        && isOptLng(data, 'dropoffLng')
         && isStr(data.updatedAt, 64);
     }
 
@@ -323,7 +335,12 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidUserProfile(incoming())
         && incoming().uid == request.auth.uid
-        && (!('isVerifiedNgo' in incoming()) || incoming().isVerifiedNgo == false);
+        && (!('isVerifiedNgo' in incoming()) || incoming().isVerifiedNgo == false)
+        && isZeroOrAbsent(incoming(), 'points')
+        && isZeroOrAbsent(incoming(), 'mealsShared')
+        && isZeroOrAbsent(incoming(), 'foodSavedKg')
+        && isZeroOrAbsent(incoming(), 'completedDonations')
+        && isZeroOrAbsent(incoming(), 'completedDeliveries');
       allow update: if isVerified()
         && isValidId(userId)
         && isValidUserProfile(incoming())
@@ -352,7 +369,11 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidPublicProfile(incoming())
         && incoming().uid == request.auth.uid
-        && (!('isVerifiedNgo' in incoming()) || incoming().isVerifiedNgo == false);
+        && (!('isVerifiedNgo' in incoming()) || incoming().isVerifiedNgo == false)
+        && isZeroOrAbsent(incoming(), 'points')
+        && isZeroOrAbsent(incoming(), 'mealsShared')
+        && isZeroOrAbsent(incoming(), 'foodSavedKg')
+        && isZeroOrAbsent(incoming(), 'completedDonations');
       allow update: if isVerified()
         && isValidId(userId)
         && isValidPublicProfile(incoming())
@@ -399,8 +420,10 @@ service cloud.firestore {
             'expiresAt', 'allergens', 'ingredients', 'storageConditions',
             'pickupWindow', 'neighborhood', 'approxLat', 'approxLng', 'status', 'updatedAt'
           ])) ||
-          // Tier 2: Verified community status transition during request/handover workflow
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          // Tier 2: Verified community member marking an active listing as Requested during request creation
+          ((existing().status == 'Available' || existing().status == 'Requested')
+            && incoming().status == 'Requested'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
         );
       allow delete: if isVerified() && isValidId(donationId) && (existing().donorId == request.auth.uid || isAdmin());
 
@@ -419,7 +442,8 @@ service cloud.firestore {
           && isValidId(donationId)
           && isValidId(docId)
           && isValidPrivateContact(incoming())
-          && incoming().donorId == request.auth.uid;
+          && incoming().donorId == request.auth.uid
+          && existsAfter(/databases/$(database)/documents/donations/$(donationId));
         allow update: if isVerified()
           && isValidId(donationId)
           && isValidId(docId)
@@ -430,10 +454,7 @@ service cloud.firestore {
             (existing().donorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
               'exactAddress', 'exactLat', 'exactLng', 'contactPhone',
               'contactEmail', 'authorizedUids', 'updatedAt'
-            ])) ||
-            // Assigned volunteer may append self only when needed via donor approval/assignment flow
-            (incoming().diff(existing()).affectedKeys().hasOnly(['authorizedUids', 'updatedAt'])
-              && incoming().authorizedUids.size() <= existing().authorizedUids.size() + 1)
+            ]))
           );
         allow delete: if isVerified() && isValidId(donationId) && isValidId(docId) && (existing().donorId == request.auth.uid || isAdmin());
       }
@@ -463,6 +484,7 @@ service cloud.firestore {
         && isValidRequest(incoming())
         && incoming().id == requestId
         && incoming().receiverId == request.auth.uid
+        && incoming().donorId != request.auth.uid
         && incoming().status == 'Requested'
         && incoming().collectionMethod == 'none'
         && exists(/databases/$(database)/documents/donations/$(incoming().donationId));
@@ -483,16 +505,17 @@ service cloud.firestore {
           (existing().donorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'handoverOtp', 'qrToken', 'updatedAt'
           ])) ||
-          // Receiver chooses collection method, slot, destination, cancels, or confirms completion
+          // Receiver chooses collection method, slot, destination, or cancels
           (existing().receiverId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
             'collectionMethod', 'pickupSlot', 'destinationAddress', 'destinationLat',
-            'destinationLng', 'status', 'handoverOtp', 'qrToken', 'updatedAt'
+            'destinationLng', 'status', 'updatedAt'
           ])) ||
           // Volunteer claims unassigned delivery request
           (existing().collectionMethod == 'volunteer-delivery'
             && existing().status == 'Collection Method Selected'
             && existing().get('volunteerId', '') == ''
             && incoming().volunteerId == request.auth.uid
+            && incoming().status == 'Ready for Pickup'
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'volunteerId', 'volunteerName', 'status', 'updatedAt'
             ])) ||
@@ -525,7 +548,8 @@ service cloud.firestore {
         && isValidDelivery(incoming())
         && incoming().requestId == deliveryId
         && incoming().volunteerId == request.auth.uid
-        && exists(/databases/$(database)/documents/requests/$(deliveryId));
+        && getAfter(/databases/$(database)/documents/requests/$(deliveryId)).data.volunteerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/requests/$(deliveryId)).data.status == 'Ready for Pickup';
       allow update: if isVerified()
         && isValidId(deliveryId)
         && isValidDelivery(incoming())

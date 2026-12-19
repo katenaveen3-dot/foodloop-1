@@ -1,6 +1,4 @@
 import {
-  collection,
-  deleteDoc,
   doc,
   getDoc,
   increment,
@@ -49,7 +47,7 @@ export async function createOrUpdateProfile(params: {
   const pubRef = doc(db, 'publicProfiles', params.uid);
 
   try {
-    const snap = await getDoc(userRef);
+    const [snap, pubSnap] = await Promise.all([getDoc(userRef), getDoc(pubRef)]);
     const existing = snap.exists() ? (snap.data() as UserProfile) : null;
 
     const profile: UserProfile = {
@@ -99,6 +97,11 @@ export async function createOrUpdateProfile(params: {
         dietaryPref: profile.dietaryPref ?? 'all',
         updatedAt: now,
       });
+    } else {
+      batch.set(userRef, profile);
+    }
+
+    if (pubSnap.exists()) {
       batch.update(pubRef, {
         displayName: pubProfile.displayName,
         role: pubProfile.role,
@@ -108,8 +111,14 @@ export async function createOrUpdateProfile(params: {
         updatedAt: now,
       });
     } else {
-      batch.set(userRef, profile);
-      batch.set(pubRef, pubProfile);
+      batch.set(pubRef, {
+        ...pubProfile,
+        isVerifiedNgo: false,
+        points: 0,
+        mealsShared: 0,
+        foodSavedKg: 0,
+        completedDonations: 0,
+      });
     }
     await batch.commit();
     return profile;
@@ -184,6 +193,15 @@ export async function publishDonation(input: {
   contactPhone: string;
   contactEmail: string;
 }): Promise<Donation> {
+  if (input.foodName.trim().length < 2) {
+    throw new Error('Food name must be at least 2 characters long.');
+  }
+  if (input.exactAddress.trim().length < 3) {
+    throw new Error('Please provide a valid pickup address (at least 3 characters).');
+  }
+  if (!Number.isFinite(input.lat) || input.lat < -90 || input.lat > 90 || !Number.isFinite(input.lng) || input.lng < -180 || input.lng > 180) {
+    throw new Error('Please select a valid pickup location on the map.');
+  }
   const id = makeSafeId('don');
   const now = new Date().toISOString();
 
@@ -253,8 +271,10 @@ export async function updateDonationListing(
 
 export async function deleteDonationListing(donationId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'donations', donationId, 'private', 'contact'));
-    await deleteDoc(doc(db, 'donations', donationId));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'donations', donationId, 'private', 'contact'));
+    batch.delete(doc(db, 'donations', donationId));
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `donations/${donationId}`);
   }
@@ -397,9 +417,24 @@ export async function approveFoodRequest(req: FoodRequest): Promise<void> {
 export async function rejectFoodRequest(req: FoodRequest): Promise<void> {
   const now = new Date().toISOString();
   try {
-    await updateDoc(doc(db, 'requests', req.id), {
-      status: 'Rejected',
-      updatedAt: now,
+    await runTransaction(db, async (tx) => {
+      const reqRef = doc(db, 'requests', req.id);
+      const donRef = doc(db, 'donations', req.donationId);
+      const [reqSnap, donSnap] = await Promise.all([tx.get(reqRef), tx.get(donRef)]);
+      if (!reqSnap.exists()) throw new Error('Request not found.');
+      tx.update(reqRef, {
+        status: 'Rejected',
+        updatedAt: now,
+      });
+      if (donSnap.exists()) {
+        const liveDon = donSnap.data() as Donation;
+        if (liveDon.status === 'Requested' && liveDon.remainingQuantity > 0) {
+          tx.update(donRef, {
+            status: 'Available',
+            updatedAt: now,
+          });
+        }
+      }
     });
     await sendNotification({
       userId: req.receiverId,
@@ -497,16 +532,16 @@ export async function acceptDeliveryTask(params: {
       tx.set(delRef, {
         requestId: params.request.id,
         donationId: liveReq.donationId,
-        foodName: liveReq.foodName ?? 'Food Donation',
+        foodName: truncate(liveReq.foodName ?? 'Food Donation', 140),
         donorId: liveReq.donorId,
         receiverId: liveReq.receiverId,
         volunteerId: params.volunteerId,
         volunteerName: truncate(params.volunteerName, 120),
         status: 'assigned',
         locationSharingActive: false,
-        ...(liveReq.destinationAddress ? { dropoffAddress: liveReq.destinationAddress } : {}),
-        ...(liveReq.destinationLat !== undefined ? { dropoffLat: liveReq.destinationLat } : {}),
-        ...(liveReq.destinationLng !== undefined ? { dropoffLng: liveReq.destinationLng } : {}),
+        ...(liveReq.destinationAddress ? { dropoffAddress: truncate(liveReq.destinationAddress, 240) } : {}),
+        ...(typeof liveReq.destinationLat === 'number' && Number.isFinite(liveReq.destinationLat) ? { dropoffLat: liveReq.destinationLat } : {}),
+        ...(typeof liveReq.destinationLng === 'number' && Number.isFinite(liveReq.destinationLng) ? { dropoffLng: liveReq.destinationLng } : {}),
         updatedAt: now,
       });
     });
@@ -553,13 +588,15 @@ export async function updateDeliveryProgress(
     payload.currentLng = coords.lng;
   }
   try {
-    await updateDoc(doc(db, 'deliveries', requestId), payload);
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'deliveries', requestId), payload);
     if (status === 'picked_up' || status === 'en_route_dropoff') {
-      await updateDoc(doc(db, 'requests', requestId), {
+      batch.update(doc(db, 'requests', requestId), {
         status: 'In Transit',
         updatedAt: now,
       });
     }
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `deliveries/${requestId}`);
   }
@@ -586,8 +623,14 @@ export async function verifyHandoverAndComplete(params: {
     await runTransaction(db, async (tx) => {
       const reqRef = doc(db, 'requests', params.request.id);
       const donRef = doc(db, 'donations', params.request.donationId);
-      const donSnap = await tx.get(donRef);
-      const reqSnap = await tx.get(reqRef);
+      const delRef = doc(db, 'deliveries', params.request.id);
+
+      // All reads MUST execute before any writes in Firestore transactions
+      const [donSnap, reqSnap, delSnap] = await Promise.all([
+        tx.get(donRef),
+        tx.get(reqRef),
+        tx.get(delRef),
+      ]);
       if (!reqSnap.exists()) throw new Error('Request not found.');
       const liveReq = reqSnap.data() as FoodRequest;
       if (liveReq.status === 'Completed') throw new Error('Handover already verified.');
@@ -601,36 +644,43 @@ export async function verifyHandoverAndComplete(params: {
         }
       }
 
-      if (liveReq.collectionMethod === 'volunteer-delivery' && liveReq.volunteerId) {
-        const delRef = doc(db, 'deliveries', liveReq.id);
-        const delSnap = await tx.get(delRef);
-        if (delSnap.exists()) {
-          tx.update(delRef, {
-            status: 'delivered',
-            locationSharingActive: false,
-            updatedAt: now,
-          });
-        }
+      if (liveReq.collectionMethod === 'volunteer-delivery' && liveReq.volunteerId && delSnap.exists()) {
+        tx.update(delRef, {
+          status: 'delivered',
+          locationSharingActive: false,
+          updatedAt: now,
+        });
       }
     });
 
-    // Update donor/volunteer impact counters if current user owns that profile doc
+    // Atomically update donor impact counters when donor verifies handover
     const currentUid = auth.currentUser?.uid;
     if (currentUid === params.request.donorId) {
-      await updateDoc(doc(db, 'users', currentUid), {
-        mealsShared: increment(meals),
-        foodSavedKg: increment(kgSaved),
-        points: increment(pointsEarned),
-        completedDonations: increment(1),
-        updatedAt: now,
-      });
-      await updateDoc(doc(db, 'publicProfiles', currentUid), {
-        mealsShared: increment(meals),
-        foodSavedKg: increment(kgSaved),
-        points: increment(pointsEarned),
-        completedDonations: increment(1),
-        updatedAt: now,
-      });
+      const userRef = doc(db, 'users', currentUid);
+      const pubRef = doc(db, 'publicProfiles', currentUid);
+      const [userSnap, pubSnap] = await Promise.all([getDoc(userRef), getDoc(pubRef)]);
+      const statsBatch = writeBatch(db);
+      if (userSnap.exists()) {
+        statsBatch.update(userRef, {
+          mealsShared: increment(meals),
+          foodSavedKg: increment(kgSaved),
+          points: increment(pointsEarned),
+          completedDonations: increment(1),
+          updatedAt: now,
+        });
+      }
+      if (pubSnap.exists()) {
+        statsBatch.update(pubRef, {
+          mealsShared: increment(meals),
+          foodSavedKg: increment(kgSaved),
+          points: increment(pointsEarned),
+          completedDonations: increment(1),
+          updatedAt: now,
+        });
+      }
+      if (userSnap.exists() || pubSnap.exists()) {
+        await statsBatch.commit();
+      }
     }
 
     await Promise.all([
@@ -694,6 +744,9 @@ export async function pledgeToRescueDrive(params: {
   meals: number;
   note?: string;
 }): Promise<void> {
+  if (!Number.isFinite(params.meals) || params.meals <= 0 || params.meals > 10000) {
+    throw new Error('Please pledge between 1 and 10,000 meals.');
+  }
   const pledgeId = makeSafeId('plg');
   const now = new Date().toISOString();
   try {
@@ -702,7 +755,13 @@ export async function pledgeToRescueDrive(params: {
       const drvSnap = await tx.get(drvRef);
       if (!drvSnap.exists()) throw new Error('Rescue drive not found.');
       const liveDrive = drvSnap.data() as RescueDrive;
+      if (liveDrive.status !== 'Active') {
+        throw new Error('This rescue drive is no longer accepting new pledges.');
+      }
       const nextMeals = liveDrive.pledgedMeals + params.meals;
+      if (nextMeals > 200000) {
+        throw new Error('This pledge exceeds the maximum allowed meals for this drive.');
+      }
       const nextStatus = nextMeals >= liveDrive.targetMeals ? 'Fulfilled' : 'Active';
 
       tx.set(doc(db, 'rescueDrives', params.drive.id, 'pledges', pledgeId), {

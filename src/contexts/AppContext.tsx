@@ -136,6 +136,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const clearToast = useCallback(() => setToast(null), []);
 
+  const reportFirestoreError = useCallback(
+    (err: unknown, op: OperationType, path: string, notifyUser = false) => {
+      try {
+        handleFirestoreError(err, op, path);
+      } catch {
+        // Structured FirestoreErrorInfo already logged by handleFirestoreError
+      }
+      if (notifyUser) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes('quota')) {
+          showToast('Daily database quota reached. Please try again after midnight Pacific.', 'error');
+        } else if (msg.toLowerCase().includes('offline')) {
+          showToast('Unable to reach the database. Check your connection and try again.', 'error');
+        } else if (msg.toLowerCase().includes('permission')) {
+          showToast('Access denied for this action. Please sign in and verify your account.', 'error');
+        }
+      }
+    },
+    [showToast]
+  );
+
   // Boot Firestore connection check + Auth listener
   useEffect(() => {
     void testConnection();
@@ -151,7 +172,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setAuthModalOpen(true);
           }
         } catch (err) {
-          console.warn('Could not fetch user profile:', err);
+          reportFirestoreError(err, OperationType.GET, `users/${nextUser.uid}`, true);
           setProfile(null);
         }
       } else {
@@ -182,7 +203,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
       (err) => {
         setDonationsLoading(false);
-        handleFirestoreError(err, OperationType.LIST, 'donations');
+        reportFirestoreError(err, OperationType.LIST, 'donations', true);
       }
     );
 
@@ -195,7 +216,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .sort((a, b) => (b.mealsShared ?? 0) - (a.mealsShared ?? 0));
         setPublicProfiles(items);
       },
-      (err) => console.warn('publicProfiles read warning:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'publicProfiles')
     );
 
     const qDrives = query(collection(db, 'rescueDrives'), limit(20));
@@ -207,7 +228,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setRescueDrives(items);
       },
-      (err) => console.warn('rescueDrives read warning:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'rescueDrives')
     );
 
     const qReviews = query(collection(db, 'reviews'), limit(24));
@@ -219,7 +240,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setReviews(items);
       },
-      (err) => console.warn('reviews read warning:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'reviews')
     );
 
     return () => {
@@ -228,7 +249,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unsubDrives();
       unsubReviews();
     };
-  }, []);
+  }, [reportFirestoreError]);
 
   // Authenticated-only real-time listeners (strictly scoped queries matching firestore.rules)
   const uid = user?.uid ?? null;
@@ -243,7 +264,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setNotifications(items);
       },
-      (err) => console.warn('notifications listener:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'notifications')
     );
 
     const unsubDonorReqs = onSnapshot(
@@ -254,7 +275,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
         setDonorRequests(items);
       },
-      (err) => console.warn('donorRequests listener:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'requests')
     );
 
     const unsubRecvReqs = onSnapshot(
@@ -265,7 +286,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
         setReceiverRequests(items);
       },
-      (err) => console.warn('receiverRequests listener:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'requests')
     );
 
     const unsubOpenTasks = onSnapshot(
@@ -278,7 +299,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (snap) => {
         setOpenVolunteerTasks(snap.docs.map((d) => d.data() as FoodRequest));
       },
-      (err) => console.warn('openVolunteerTasks listener:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'requests')
     );
 
     const unsubVolReqs = onSnapshot(
@@ -286,7 +307,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       (snap) => {
         setVolunteerRequests(snap.docs.map((d) => d.data() as FoodRequest));
       },
-      (err) => console.warn('volunteerRequests listener:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'requests')
     );
 
     // Separate participant-scoped delivery listeners merged cleanly
@@ -311,7 +332,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         donorDels = s.docs.map((d) => d.data() as Delivery);
         mergeDeliveries();
       },
-      (err) => console.warn('delDonor listener:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'deliveries')
     );
     const unsubDelRecv = onSnapshot(
       query(collection(db, 'deliveries'), where('receiverId', '==', uid), limit(20)),
@@ -319,7 +340,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         recvDels = s.docs.map((d) => d.data() as Delivery);
         mergeDeliveries();
       },
-      (err) => console.warn('delRecv listener:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'deliveries')
     );
     const unsubDelVol = onSnapshot(
       query(collection(db, 'deliveries'), where('volunteerId', '==', uid), limit(20)),
@@ -327,7 +348,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         volDels = s.docs.map((d) => d.data() as Delivery);
         mergeDeliveries();
       },
-      (err) => console.warn('delVol listener:', err)
+      (err) => reportFirestoreError(err, OperationType.LIST, 'deliveries')
     );
 
     return () => {
@@ -340,7 +361,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       unsubDelRecv();
       unsubDelVol();
     };
-  }, [authReady, uid]);
+  }, [authReady, uid, reportFirestoreError]);
 
   const signInWithGoogle = useCallback(async () => {
     try {
