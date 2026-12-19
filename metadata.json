@@ -1,0 +1,6 @@
+{
+  "name": "FoodLoop",
+  "description": "Don't Waste Food. Share Hope. Connect surplus food from restaurants, hotels, households, and events with NGOs, volunteers, and communities through live maps, smart AI matching, and verified QR/OTP collection.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

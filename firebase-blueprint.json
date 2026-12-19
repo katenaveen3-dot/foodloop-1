@@ -1,0 +1,284 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing contact PII and role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["donor", "receiver", "volunteer"] },
+        "organization": { "type": "string", "maxLength": 140 },
+        "city": { "type": "string", "maxLength": 120 },
+        "isVerifiedNgo": { "type": "boolean" },
+        "volunteerAvailable": { "type": "boolean" },
+        "dietaryPref": { "type": "string", "enum": ["all", "veg", "non-veg"] },
+        "points": { "type": "number" },
+        "mealsShared": { "type": "number" },
+        "foodSavedKg": { "type": "number" },
+        "completedDonations": { "type": "number" },
+        "completedDeliveries": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public non-PII profile for Food Heroes leaderboard and verified NGO directory.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["donor", "receiver", "volunteer"] },
+        "organization": { "type": "string", "maxLength": 140 },
+        "city": { "type": "string", "maxLength": 120 },
+        "isVerifiedNgo": { "type": "boolean" },
+        "volunteerAvailable": { "type": "boolean" },
+        "points": { "type": "number" },
+        "mealsShared": { "type": "number" },
+        "foodSavedKg": { "type": "number" },
+        "completedDonations": { "type": "number" },
+        "approxLat": { "type": "number" },
+        "approxLng": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "updatedAt"]
+    },
+    "Donation": {
+      "title": "Donation",
+      "description": "Publicly discoverable food donation listing with approximate neighborhood coordinates only (no street address or phone).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorName": { "type": "string", "maxLength": 140 },
+        "donorType": { "type": "string", "enum": ["restaurant", "hotel", "household", "event", "supermarket"] },
+        "foodName": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "enum": ["Cooked meals", "Fruits and vegetables", "Bakery items", "Packaged food", "Dairy products", "Grocery items", "Event surplus food"] },
+        "description": { "type": "string", "maxLength": 1200 },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "quantity": { "type": "number" },
+        "remainingQuantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "servings": { "type": "number" },
+        "dietary": { "type": "string", "enum": ["veg", "non-veg"] },
+        "preparedAt": { "type": "string", "maxLength": 64 },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "allergens": { "type": "string", "maxLength": 300 },
+        "ingredients": { "type": "string", "maxLength": 400 },
+        "storageConditions": { "type": "string", "maxLength": 240 },
+        "pickupWindow": { "type": "string", "maxLength": 160 },
+        "neighborhood": { "type": "string", "maxLength": 180 },
+        "approxLat": { "type": "number" },
+        "approxLng": { "type": "number" },
+        "status": { "type": "string", "enum": ["Available", "Requested", "Donor Approved", "Collection Method Selected", "Ready for Pickup", "In Transit", "Completed", "Cancelled", "Expired"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "donorId", "donorName", "donorType", "foodName", "category", "quantity", "remainingQuantity", "unit", "servings", "dietary", "expiresAt", "neighborhood", "approxLat", "approxLng", "status", "createdAt", "updatedAt"]
+    },
+    "DonationPrivateContact": {
+      "title": "DonationPrivateContact",
+      "description": "Private exact pickup address and contact details protected strictly for donor and authorized participants.",
+      "type": "object",
+      "properties": {
+        "donorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "exactAddress": { "type": "string", "maxLength": 300 },
+        "exactLat": { "type": "number" },
+        "exactLng": { "type": "number" },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "authorizedUids": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["donorId", "exactAddress", "exactLat", "exactLng", "authorizedUids", "updatedAt"]
+    },
+    "FoodRequest": {
+      "title": "FoodRequest",
+      "description": "Reservation request workflow tracking approval, collection method, OTP/QR verification, and volunteer assignment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "foodName": { "type": "string", "maxLength": 140 },
+        "donorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorName": { "type": "string", "maxLength": 140 },
+        "receiverId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiverName": { "type": "string", "maxLength": 140 },
+        "requestedQuantity": { "type": "number" },
+        "requestedServings": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["Requested", "Donor Approved", "Rejected", "Collection Method Selected", "Ready for Pickup", "In Transit", "Completed", "Cancelled"] },
+        "collectionMethod": { "type": "string", "enum": ["none", "self-pickup", "volunteer-delivery"] },
+        "pickupSlot": { "type": "string", "maxLength": 120 },
+        "volunteerId": { "type": "string", "maxLength": 128 },
+        "volunteerName": { "type": "string", "maxLength": 120 },
+        "handoverOtp": { "type": "string", "maxLength": 12 },
+        "qrToken": { "type": "string", "maxLength": 100 },
+        "destinationAddress": { "type": "string", "maxLength": 240 },
+        "destinationLat": { "type": "number" },
+        "destinationLng": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "donationId", "donorId", "receiverId", "requestedQuantity", "requestedServings", "status", "collectionMethod", "createdAt", "updatedAt"]
+    },
+    "Delivery": {
+      "title": "Delivery",
+      "description": "Live authorized volunteer delivery tracking record. Live coordinates cleared on completion or cancellation.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "foodName": { "type": "string", "maxLength": 140 },
+        "donorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiverId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "volunteerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "volunteerName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["assigned", "en_route_pickup", "picked_up", "en_route_dropoff", "delivered", "cancelled"] },
+        "locationSharingActive": { "type": "boolean" },
+        "currentLat": { "type": "number" },
+        "currentLng": { "type": "number" },
+        "pickupAddress": { "type": "string", "maxLength": 240 },
+        "pickupLat": { "type": "number" },
+        "pickupLng": { "type": "number" },
+        "dropoffAddress": { "type": "string", "maxLength": 240 },
+        "dropoffLat": { "type": "number" },
+        "dropoffLng": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "donationId", "donorId", "receiverId", "volunteerId", "status", "locationSharingActive", "updatedAt"]
+    },
+    "RescueDrive": {
+      "title": "RescueDrive",
+      "description": "Rescue Together collaborative NGO food drive accepting pledges from multiple donors.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ngoName": { "type": "string", "maxLength": 140 },
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "category": { "type": "string", "maxLength": 60 },
+        "targetMeals": { "type": "number" },
+        "pledgedMeals": { "type": "number" },
+        "deadline": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["Active", "Fulfilled", "Closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "creatorId", "ngoName", "title", "targetMeals", "pledgedMeals", "status", "createdAt", "updatedAt"]
+    },
+    "DrivePledge": {
+      "title": "DrivePledge",
+      "description": "Individual donor pledge toward a Rescue Together drive.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donorName": { "type": "string", "maxLength": 120 },
+        "meals": { "type": "number" },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "donorId", "donorName", "meals", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app real-time notification strictly readable only by its target recipient user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 400 },
+        "type": { "type": "string", "enum": ["request", "approval", "rejection", "volunteer", "delivery", "completion", "urgent", "general"] },
+        "relatedId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "message", "type", "read", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Post-handover community review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "authorRole": { "type": "string", "maxLength": 40 },
+        "donationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "donationId", "targetUserId", "rating", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Suspicious listing report submitted by a verified user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "donationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterId", "donationId", "reason", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles with PII."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public non-PII profiles for Food Heroes and verified NGOs."
+    },
+    "/donations/{donationId}": {
+      "schema": { "$ref": "#/entities/Donation" },
+      "description": "Public food donation listings with approximate neighborhood location only."
+    },
+    "/donations/{donationId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/DonationPrivateContact" },
+      "description": "Private exact street address and contact details for authorized participants."
+    },
+    "/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FoodRequest" },
+      "description": "Donation reservation and collection workflow documents."
+    },
+    "/deliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/Delivery" },
+      "description": "Authorized live volunteer delivery tracking records."
+    },
+    "/rescueDrives/{driveId}": {
+      "schema": { "$ref": "#/entities/RescueDrive" },
+      "description": "Rescue Together NGO multi-donor drives."
+    },
+    "/rescueDrives/{driveId}/pledges/{pledgeId}": {
+      "schema": { "$ref": "#/entities/DrivePledge" },
+      "description": "Individual donor pledges toward Rescue Together drives."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Real-time user notifications."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Post-handover feedback and reviews."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Flagged listing safety reports."
+    }
+  }
+}
