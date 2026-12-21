@@ -88,6 +88,8 @@ export function DashboardPage() {
   const [reviewReq, setReviewReq] = useState<FoodRequest | null>(null);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState('');
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [submittingReview, setSubmittingReview] = useState(false);
 
   // Active live GPS watch ref for volunteers
   const watchRef = useRef<{ watchId: number; requestId: string; lastSent: number } | null>(null);
@@ -242,7 +244,7 @@ export function DashboardPage() {
           onClick={() => setAuthModalOpen(true)}
           className="px-6 py-3 rounded-xl bg-[#166534] hover:bg-[#15803d] text-white text-sm font-semibold cursor-pointer"
         >
-          Sign In with Google
+          Sign In
         </button>
       </div>
     );
@@ -434,27 +436,39 @@ export function DashboardPage() {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
+                        disabled={actionBusy === `approve-${r.id}`}
                         onClick={async () => {
+                          setActionBusy(`approve-${r.id}`);
                           try {
                             await approveFoodRequest(r);
                             showToast('Request approved and quantity reserved.', 'success');
                           } catch (err: unknown) {
                             showToast(err instanceof Error ? err.message : 'Approval failed.', 'error');
+                          } finally {
+                            setActionBusy(null);
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-4 py-2 rounded-lg bg-[#166534] hover:bg-[#15803d] text-white text-xs font-medium cursor-pointer"
+                        className="inline-flex items-center gap-1 px-4 py-2 rounded-lg bg-[#166534] hover:bg-[#15803d] disabled:opacity-60 text-white text-xs font-medium cursor-pointer"
                       >
-                        <Check className="w-3.5 h-3.5" /> Approve
+                        <Check className="w-3.5 h-3.5" /> {actionBusy === `approve-${r.id}` ? 'Approving…' : 'Approve'}
                       </button>
                       <button
                         type="button"
+                        disabled={actionBusy === `reject-${r.id}`}
                         onClick={async () => {
-                          await rejectFoodRequest(r);
-                          showToast('Request declined.', 'info');
+                          setActionBusy(`reject-${r.id}`);
+                          try {
+                            await rejectFoodRequest(r);
+                            showToast('Request declined.', 'info');
+                          } catch (err: unknown) {
+                            showToast(err instanceof Error ? err.message : 'Could not decline request.', 'error');
+                          } finally {
+                            setActionBusy(null);
+                          }
                         }}
-                        className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-300 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 disabled:opacity-60 text-xs font-medium text-stone-700 dark:text-stone-300 cursor-pointer"
                       >
-                        <X className="w-3.5 h-3.5" /> Decline
+                        <X className="w-3.5 h-3.5" /> {actionBusy === `reject-${r.id}` ? 'Declining…' : 'Decline'}
                       </button>
                     </div>
                   </div>
@@ -489,13 +503,21 @@ export function DashboardPage() {
                         {r.volunteerId && (
                           <button
                             type="button"
+                            disabled={actionBusy === `share-${r.id}`}
                             onClick={async () => {
-                              await authorizeUserForPickupAddress(r.donationId, r.volunteerId!);
-                              showToast(`Exact pickup address shared with ${r.volunteerName}.`, 'success');
+                              setActionBusy(`share-${r.id}`);
+                              try {
+                                await authorizeUserForPickupAddress(r.donationId, r.volunteerId!);
+                                showToast(`Exact pickup address shared with ${r.volunteerName}.`, 'success');
+                              } catch (err: unknown) {
+                                showToast(err instanceof Error ? err.message : 'Could not share address.', 'error');
+                              } finally {
+                                setActionBusy(null);
+                              }
                             }}
-                            className="px-3 py-1.5 rounded-lg border border-[#166534] text-[#166534] dark:text-emerald-400 text-xs font-medium cursor-pointer"
+                            className="px-3 py-1.5 rounded-lg border border-[#166534] disabled:opacity-60 text-[#166534] dark:text-emerald-400 text-xs font-medium cursor-pointer"
                           >
-                            Share Address w/ Volunteer
+                            {actionBusy === `share-${r.id}` ? 'Sharing…' : 'Share Address w/ Volunteer'}
                           </button>
                         )}
                         {deliveries.some((d) => d.requestId === r.id) && (
@@ -630,17 +652,25 @@ export function DashboardPage() {
                             />
                             <button
                               type="button"
+                              disabled={actionBusy === `self-${r.id}`}
                               onClick={async () => {
-                                await selectCollectionMethod({
-                                  request: r,
-                                  method: 'self-pickup',
-                                  pickupSlot: slotInputs[r.id] || 'Next available window',
-                                });
-                                showToast('Self-Pickup selected! Your QR/OTP handover pass is ready.', 'success');
+                                setActionBusy(`self-${r.id}`);
+                                try {
+                                  await selectCollectionMethod({
+                                    request: r,
+                                    method: 'self-pickup',
+                                    pickupSlot: slotInputs[r.id] || 'Next available window',
+                                  });
+                                  showToast('Self-Pickup selected! Your QR/OTP handover pass is ready.', 'success');
+                                } catch (err: unknown) {
+                                  showToast(err instanceof Error ? err.message : 'Could not save pickup choice.', 'error');
+                                } finally {
+                                  setActionBusy(null);
+                                }
                               }}
-                              className="w-full py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold cursor-pointer"
+                              className="w-full py-2 rounded-lg bg-[#166534] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                             >
-                              Choose Self-Pickup
+                              {actionBusy === `self-${r.id}` ? 'Saving…' : 'Choose Self-Pickup'}
                             </button>
                           </div>
 
@@ -698,20 +728,28 @@ export function DashboardPage() {
                                 )}
                                 <button
                                   type="button"
+                                  disabled={actionBusy === `del-${r.id}`}
                                   onClick={async () => {
                                     const dest = destInputs[r.id];
-                                    await selectCollectionMethod({
-                                      request: r,
-                                      method: 'volunteer-delivery',
-                                      destinationAddress: dest?.address || profile?.city || 'Receiver destination',
-                                      destinationLat: dest?.lat,
-                                      destinationLng: dest?.lng,
-                                    });
-                                    showToast('Volunteer Delivery requested! Nearby volunteers have been alerted.', 'success');
+                                    setActionBusy(`del-${r.id}`);
+                                    try {
+                                      await selectCollectionMethod({
+                                        request: r,
+                                        method: 'volunteer-delivery',
+                                        destinationAddress: dest?.address || profile?.city || 'Receiver destination',
+                                        destinationLat: dest?.lat,
+                                        destinationLng: dest?.lng,
+                                      });
+                                      showToast('Volunteer Delivery requested! Nearby volunteers have been alerted.', 'success');
+                                    } catch (err: unknown) {
+                                      showToast(err instanceof Error ? err.message : 'Could not request volunteer delivery.', 'error');
+                                    } finally {
+                                      setActionBusy(null);
+                                    }
                                   }}
-                                  className="w-full py-2 rounded-lg border border-[#166534] text-[#166534] dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
+                                  className="w-full py-2 rounded-lg border border-[#166534] disabled:opacity-60 text-[#166534] dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-950/30 cursor-pointer"
                                 >
-                                  Request Volunteer Delivery
+                                  {actionBusy === `del-${r.id}` ? 'Requesting…' : 'Request Volunteer Delivery'}
                                 </button>
                               </>
                             )}
@@ -1008,10 +1046,20 @@ export function DashboardPage() {
                   {!n.read && (
                     <button
                       type="button"
-                      onClick={() => void markNotificationRead(n.id)}
-                      className="text-xs text-[#166534] dark:text-emerald-400 font-medium whitespace-nowrap cursor-pointer"
+                      disabled={actionBusy === `read-${n.id}`}
+                      onClick={async () => {
+                        setActionBusy(`read-${n.id}`);
+                        try {
+                          await markNotificationRead(n.id);
+                        } catch (err: unknown) {
+                          showToast(err instanceof Error ? err.message : 'Could not update notification.', 'error');
+                        } finally {
+                          setActionBusy(null);
+                        }
+                      }}
+                      className="text-xs text-[#166534] dark:text-emerald-400 font-medium whitespace-nowrap disabled:opacity-50 cursor-pointer"
                     >
-                      Mark read
+                      {actionBusy === `read-${n.id}` ? 'Saving…' : 'Mark read'}
                     </button>
                   )}
                 </div>
@@ -1064,18 +1112,25 @@ export function DashboardPage() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await submitReview({
-                authorId: user.uid,
-                authorName: profile?.organization || profile?.displayName || 'Community Member',
-                authorRole: profile?.role || 'receiver',
-                donationId: reviewReq.donationId,
-                targetUserId: reviewReq.donorId,
-                rating: reviewRating,
-                comment: reviewComment,
-              });
-              showToast('Thank you for your feedback!', 'success');
-              setReviewReq(null);
-              setReviewComment('');
+              setSubmittingReview(true);
+              try {
+                await submitReview({
+                  authorId: user.uid,
+                  authorName: profile?.organization || profile?.displayName || 'Community Member',
+                  authorRole: profile?.role || 'receiver',
+                  donationId: reviewReq.donationId,
+                  targetUserId: reviewReq.donorId,
+                  rating: reviewRating,
+                  comment: reviewComment,
+                });
+                showToast('Thank you for your feedback!', 'success');
+                setReviewReq(null);
+                setReviewComment('');
+              } catch (err: unknown) {
+                showToast(err instanceof Error ? err.message : 'Could not submit review.', 'error');
+              } finally {
+                setSubmittingReview(false);
+              }
             }}
             className="fl-animate-in w-full max-w-md rounded-2xl bg-white dark:bg-[#141D17] border border-stone-200 dark:border-stone-800 p-6 space-y-4"
           >
@@ -1104,8 +1159,12 @@ export function DashboardPage() {
               <button type="button" onClick={() => setReviewReq(null)} className="px-4 py-2 text-xs text-stone-600 cursor-pointer">
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-[#166534] text-white text-xs font-medium cursor-pointer">
-                Submit Review
+              <button
+                type="submit"
+                disabled={submittingReview}
+                className="px-4 py-2 rounded-lg bg-[#166534] disabled:opacity-60 text-white text-xs font-medium cursor-pointer"
+              >
+                {submittingReview ? 'Submitting…' : 'Submit Review'}
               </button>
             </div>
           </form>

@@ -20,8 +20,27 @@ export function formatFirebaseAuthError(error: unknown): string {
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
       : '';
+  const rawMessage = error instanceof Error ? error.message : String(error ?? '');
+
+  if (rawMessage.includes('PASSWORD_LOGIN_DISABLED') || code === 'auth/password-login-disabled') {
+    return 'Email/Password sign-in is currently disabled in Firebase Console. Enable it under Authentication → Sign-in method → Email/Password, or use Continue with Google.';
+  }
 
   switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Invalid email or password. Please check your credentials and try again.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Try signing in or resetting your password.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled. Please contact support.';
+    case 'auth/missing-password':
+      return 'Please enter your password.';
     case 'auth/popup-blocked':
       return 'Sign-in popup was blocked by your browser. Please allow popups for this site and click Continue with Google again.';
     case 'auth/cancelled-popup-request':
@@ -29,15 +48,15 @@ export function formatFirebaseAuthError(error: unknown): string {
     case 'auth/popup-closed-by-user':
       return 'Sign-in window was closed before completing.';
     case 'auth/network-request-failed':
-      return 'Network error while reaching Google Sign-In. Check your internet connection and try again.';
+      return 'Network error while reaching Firebase Authentication. Check your internet connection and try again.';
     case 'auth/internal-error':
-      return 'Google Sign-In hit a temporary error. Please refresh the page and try again.';
+      return 'Authentication hit a temporary error. Please refresh the page and try again.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     case 'auth/operation-not-allowed':
-      return 'Google Sign-In is not enabled for this Firebase project yet.';
+      return 'This sign-in method is not enabled yet in Firebase Console (Authentication → Sign-in method).';
     case 'auth/unauthorized-domain':
-      return 'This app domain is not currently authorized for Google Sign-In.';
+      return 'This app domain is not currently authorized in Firebase Console (Authentication → Settings → Authorized domains).';
     default:
       return error instanceof Error ? error.message : 'Authentication failed. Please try again.';
   }

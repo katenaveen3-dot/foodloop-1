@@ -655,7 +655,11 @@ export async function verifyHandoverAndComplete(params: {
 
       if (donSnap.exists()) {
         const liveDon = donSnap.data() as Donation;
-        if (liveDon.remainingQuantity === 0 && liveDon.status !== 'Completed') {
+        if (
+          liveDon.remainingQuantity === 0 &&
+          liveDon.status !== 'Completed' &&
+          auth.currentUser?.uid === liveDon.donorId
+        ) {
           tx.update(donRef, { status: 'Completed', updatedAt: now });
         }
       }

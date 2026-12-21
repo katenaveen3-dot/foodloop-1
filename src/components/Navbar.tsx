@@ -121,7 +121,7 @@ export function Navbar() {
               }}
               className="w-full mt-2 px-4 py-2.5 rounded-lg bg-[#166534] text-white text-sm font-medium cursor-pointer"
             >
-              Sign In with Google
+              Sign In
             </button>
           )}
         </div>

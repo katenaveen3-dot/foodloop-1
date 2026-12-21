@@ -1,8 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 import {
@@ -46,6 +51,11 @@ interface AppContextValue {
   authModalOpen: boolean;
   setAuthModalOpen: (v: boolean) => void;
   signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<{ emailVerified: boolean }>;
+  registerWithEmail: (email: string, password: string, displayName?: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshUserVerification: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   donations: Donation[];
   donationsLoading: boolean;
@@ -179,6 +189,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             const snap = await getDoc(doc(db, 'users', nextUser.uid));
             if (snap.exists()) {
               setProfile(snap.data() as UserProfile);
+              setAuthModalOpen(false);
             } else {
               setProfile(null);
               setAuthModalOpen(true);
@@ -387,6 +398,106 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [showToast]);
 
+  const signInWithEmail = useCallback(
+    async (email: string, password: string): Promise<{ emailVerified: boolean }> => {
+      try {
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        const verified = Boolean(cred.user.emailVerified);
+        setIsEmailVerified(verified);
+        if (verified) {
+          showToast('Signed in successfully.', 'success');
+        } else {
+          showToast('Please verify your email address before continuing.', 'info');
+        }
+        return { emailVerified: verified };
+      } catch (err: unknown) {
+        const msg = formatFirebaseAuthError(err);
+        showToast(msg, 'error');
+        throw new Error(msg);
+      }
+    },
+    [showToast]
+  );
+
+  const registerWithEmail = useCallback(
+    async (email: string, password: string, displayName?: string): Promise<void> => {
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cleanName = displayName?.trim();
+        if (cleanName) {
+          try {
+            await updateProfile(cred.user, { displayName: cleanName.slice(0, 120) });
+          } catch {
+            // Non-blocking: profile form still captures displayName
+          }
+        }
+        try {
+          await sendEmailVerification(cred.user);
+        } catch (verifyErr) {
+          console.warn('Initial verification email could not be sent:', verifyErr);
+        }
+        setIsEmailVerified(false);
+        showToast('Account created! Check your email inbox to verify your address.', 'success');
+      } catch (err: unknown) {
+        const msg = formatFirebaseAuthError(err);
+        showToast(msg, 'error');
+        throw new Error(msg);
+      }
+    },
+    [showToast]
+  );
+
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<void> => {
+      try {
+        await sendPasswordResetEmail(auth, email.trim());
+        showToast('Password reset link sent! Check your inbox and spam folder.', 'success');
+      } catch (err: unknown) {
+        const msg = formatFirebaseAuthError(err);
+        showToast(msg, 'error');
+        throw new Error(msg);
+      }
+    },
+    [showToast]
+  );
+
+  const resendVerificationEmail = useCallback(async (): Promise<void> => {
+    if (!auth.currentUser) return;
+    try {
+      await sendEmailVerification(auth.currentUser);
+      showToast('Verification email sent. Check your inbox and spam folder.', 'success');
+    } catch (err: unknown) {
+      const msg = formatFirebaseAuthError(err);
+      showToast(msg, 'error');
+      throw new Error(msg);
+    }
+  }, [showToast]);
+
+  const refreshUserVerification = useCallback(async (): Promise<boolean> => {
+    if (!auth.currentUser) return false;
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const verified = Boolean(auth.currentUser.emailVerified);
+      setIsEmailVerified(verified);
+      setUser(auth.currentUser);
+      if (verified) {
+        const snap = await getDoc(doc(db, 'users', auth.currentUser.uid));
+        if (snap.exists()) {
+          setProfile(snap.data() as UserProfile);
+          setAuthModalOpen(false);
+        }
+        showToast('Email verified! You can now access all FoodLoop features.', 'success');
+      } else {
+        showToast('Your email is not verified yet. Please click the link in your inbox.', 'info');
+      }
+      return verified;
+    } catch (err: unknown) {
+      showToast(formatFirebaseAuthError(err), 'error');
+      return false;
+    }
+  }, [showToast]);
+
   const signOutUser = useCallback(async () => {
     try {
       await firebaseSignOut(auth);
@@ -450,6 +561,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       authModalOpen,
       setAuthModalOpen,
       signInWithGoogle,
+      signInWithEmail,
+      registerWithEmail,
+      sendPasswordReset,
+      resendVerificationEmail,
+      refreshUserVerification,
       signOutUser,
       donations,
       donationsLoading,
@@ -485,6 +601,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       profile,
       authModalOpen,
       signInWithGoogle,
+      signInWithEmail,
+      registerWithEmail,
+      sendPasswordReset,
+      resendVerificationEmail,
+      refreshUserVerification,
       signOutUser,
       donations,
       donationsLoading,

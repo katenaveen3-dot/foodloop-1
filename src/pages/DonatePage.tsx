@@ -61,6 +61,7 @@ export function DonatePage() {
 
   const [locating, setLocating] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [listingBusyId, setListingBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const myListings = donations.filter((d) => user && d.donorId === user.uid);
@@ -216,7 +217,7 @@ export function DonatePage() {
       {!user && (
         <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 p-5 flex flex-wrap items-center justify-between gap-4">
           <p className="text-sm text-emerald-900 dark:text-emerald-200">
-            Sign in with Google to publish donations and receive pickup requests.
+            Sign in or create a free account to publish donations and receive pickup requests.
           </p>
           <button
             type="button"
@@ -596,23 +597,39 @@ export function DonatePage() {
                   {d.status === 'Available' && (
                     <button
                       type="button"
+                      disabled={listingBusyId === d.id}
                       onClick={async () => {
-                        await updateDonationListing(d.id, { status: 'Cancelled' });
-                        showToast('Listing cancelled.', 'info');
+                        setListingBusyId(d.id);
+                        try {
+                          await updateDonationListing(d.id, { status: 'Cancelled' });
+                          showToast('Listing cancelled.', 'info');
+                        } catch (err: unknown) {
+                          showToast(err instanceof Error ? err.message : 'Unable to cancel listing.', 'error');
+                        } finally {
+                          setListingBusyId(null);
+                        }
                       }}
-                      className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-300 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 disabled:opacity-50 text-xs font-medium text-stone-700 dark:text-stone-300 cursor-pointer"
                     >
-                      Cancel
+                      {listingBusyId === d.id ? 'Updating…' : 'Cancel'}
                     </button>
                   )}
                   <button
                     type="button"
+                    disabled={listingBusyId === d.id}
                     onClick={async () => {
-                      await deleteDonationListing(d.id);
-                      showToast('Listing deleted.', 'info');
+                      setListingBusyId(d.id);
+                      try {
+                        await deleteDonationListing(d.id);
+                        showToast('Listing deleted.', 'info');
+                      } catch (err: unknown) {
+                        showToast(err instanceof Error ? err.message : 'Unable to delete listing.', 'error');
+                      } finally {
+                        setListingBusyId(null);
+                      }
                     }}
                     aria-label="Delete listing"
-                    className="p-1.5 rounded-lg text-stone-500 hover:text-orange-600 cursor-pointer"
+                    className="p-1.5 rounded-lg text-stone-500 hover:text-orange-600 disabled:opacity-50 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
